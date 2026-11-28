@@ -11,6 +11,7 @@ IssueTracker: https://github.com/walterfr/JotMD/issues
 Changelog: https://github.com/walterfr/JotMD/releases
 Donate: https://github.com/sponsors/walterfr
 
+Name: 'JotMD: A Markdown way of writing'
 AutoName: JotMD
 
 RepoType: git
@@ -19,7 +20,7 @@ Repo: https://github.com/walterfr/JotMD.git
 Builds:
   - versionName: 0.6.1
     versionCode: 12
-    commit: 39d4b180b3d3468f75f9ea405d073873a52ed7ae
+    commit: 3e801920f2a8a623e2378fea147f48f2e0172877
     subdir: app
     gradle:
       - yes
