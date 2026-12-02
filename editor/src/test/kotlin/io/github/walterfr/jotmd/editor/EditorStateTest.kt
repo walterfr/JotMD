@@ -1117,6 +1117,53 @@ class EditorStateTest {
     }
 
     @Test
+    fun `Ctrl+Shift+K insere cerca no meio do parágrafo e repetir desfaz`() {
+        val s = EditorState("antes depois\n")
+        s.focus(s.doc.blocks[0])
+        s.edit(TextFieldValue("antes depois", TextRange(5)))
+        assertTrue(s.toggleFencedBlock("```"))
+        assertEquals("antes\n\n```\n\n```\n\n depois\n", s.text())
+        val fence = s.doc.blocks.single { it.type == BlockType.CODE_FENCE }
+        assertEquals(fence.id, s.focusedId)
+        s.edit(TextFieldValue("```\nx\n```", TextRange(5)))
+        assertTrue(s.toggleFencedBlock("```"))
+        assertEquals(BlockType.PARAGRAPH, s.doc.blocks.first { it.id == s.focusedId }.type)
+        assertTrue(s.text().contains("\n\nx\n\n"))
+    }
+
+    @Test
+    fun `Ctrl+Shift+M em cerca de código troca para bloco de math`() {
+        val s = EditorState("```\nx^2\n```\n")
+        s.focus(s.doc.blocks[0])
+        assertTrue(s.toggleFencedBlock("$$"))
+        assertEquals("$$\nx^2\n$$\n", s.text())
+    }
+
+    @Test
+    fun `Ctrl+Home e Ctrl+End focam primeiro e último bloco e pedem rolagem`() {
+        val s = EditorState("um\n\ndois\n\ntres\n")
+        s.focus(s.doc.blocks[1])
+        val nonce = s.scrollRequestNonce
+        assertTrue(s.jumpToBottom())
+        assertEquals(s.doc.blocks[2].id, s.focusedId)
+        assertEquals(TextRange(4), s.editValue.selection)
+        assertTrue(s.jumpToTop())
+        assertEquals(s.doc.blocks[0].id, s.focusedId)
+        assertEquals(TextRange(0), s.editValue.selection)
+        assertTrue(s.scrollRequestNonce > nonce)
+    }
+
+    @Test
+    fun `Ctrl+Shift+D apaga a palavra sob o cursor`() {
+        val s = EditorState("um dois tres\n")
+        s.focus(s.doc.blocks[0])
+        s.edit(TextFieldValue("um dois tres", TextRange(4)))
+        assertTrue(s.deleteWord())
+        assertEquals("um  tres\n", s.text())
+        assertEquals(TextRange(3), s.editValue.selection)
+    }
+
+    @Test
     fun `Ctrl+L em item de lista não seleciona o marcador`() {
         val s = EditorState("- Texto\n")
         s.focus(s.doc.blocks[0])

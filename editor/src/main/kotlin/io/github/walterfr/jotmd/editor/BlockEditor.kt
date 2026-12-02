@@ -237,7 +237,7 @@ private fun SourceGutter(text: String) {
  * Enter, Backspace no início, Delete no fim, `Tab`/`Shift+Tab`, `↑`/`↓` nas
  * bordas e atalhos `Ctrl+*` (`B`, `I`, `U`, `K`, `T`, `Z`, `Y`, `Shift+Z`, `/`) e os de
  * Parágrafo/Formato/seleção do Typora (`0..6`, `=`, `-`, `\`, `Shift+Q/[/]/\``/I`,
- * `[`, `]`, `L`, `D`, `Alt+Shift+5`) — tabela em DESIGN.md §7.
+ * `[`, `]`, `L`, `D`, `Shift+D/K/M`, `Home`, `End`, `J`, `Alt+Shift+5`) — tabela em DESIGN.md §7.
  */
 private fun handleKey(event: KeyEvent, block: Block, state: EditorState): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
@@ -282,6 +282,12 @@ private fun handleKey(event: KeyEvent, block: Block, state: EditorState): Boolea
         }
         event.isCtrlPressed && !event.isShiftPressed && event.key == Key.L -> state.selectLine()
         event.isCtrlPressed && !event.isShiftPressed && event.key == Key.D -> state.selectWord()
+        event.isCtrlPressed && event.isShiftPressed && event.key == Key.D -> state.deleteWord()
+        event.isCtrlPressed && event.isShiftPressed && event.key == Key.K -> state.toggleFencedBlock("```")
+        event.isCtrlPressed && event.isShiftPressed && event.key == Key.M -> state.toggleFencedBlock("$$")
+        event.isCtrlPressed && event.key == Key.MoveHome -> state.jumpToTop()
+        event.isCtrlPressed && event.key == Key.MoveEnd -> state.jumpToBottom()
+        event.isCtrlPressed && !event.isShiftPressed && event.key == Key.J -> state.jumpToSelection()
         event.isCtrlPressed && event.key == Key.B -> {
             state.wrapSelection("**")
             true

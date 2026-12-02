@@ -22,6 +22,8 @@ import io.github.walterfr.jotmd.editor.ops.SmartEnter
 import io.github.walterfr.jotmd.editor.ops.HeadingChange
 import io.github.walterfr.jotmd.editor.ops.changeHeadingLevel as headingLevelStep
 import io.github.walterfr.jotmd.editor.ops.clearInlineFormat
+import io.github.walterfr.jotmd.editor.ops.insertFencedBlock
+import io.github.walterfr.jotmd.editor.ops.unwrapFencedBlock
 import io.github.walterfr.jotmd.editor.ops.setHeadingLevel as headingLevelSet
 import io.github.walterfr.jotmd.editor.ops.UndoFrame
 import io.github.walterfr.jotmd.editor.ops.UndoStack
@@ -386,7 +388,24 @@ class EditorState(initialText: String = "") {
 
     /** `Ctrl+D` do Typora: seleciona a palavra sob o cursor (letras, dígitos e `_`). */
     fun selectWord(): Boolean {
-        if (focusedId == null) return false
+        val range = wordRangeAtCursor() ?: return false
+        editValue = editValue.copy(selection = TextRange(range.first, range.last + 1))
+        return true
+    }
+
+    /** `Ctrl+Shift+D` do Typora: apaga a palavra sob o cursor. */
+    fun deleteWord(): Boolean {
+        val range = wordRangeAtCursor() ?: return false
+        val id = focusedId ?: return false
+        val index = doc.blocks.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        val text = editValue.text
+        replaceFocusedSource(index, doc.blocks[index], text.removeRange(range), range.first)
+        return true
+    }
+
+    private fun wordRangeAtCursor(): IntRange? {
+        if (focusedId == null) return null
         val text = editValue.text
         val cursor = editValue.selection.min.coerceIn(0, text.length)
         fun isWord(c: Char) = c.isLetterOrDigit() || c == '_'
@@ -394,8 +413,60 @@ class EditorState(initialText: String = "") {
         while (start > 0 && isWord(text[start - 1])) start--
         var end = cursor
         while (end < text.length && isWord(text[end])) end++
-        if (start == end) return false
-        editValue = editValue.copy(selection = TextRange(start, end))
+        return if (start == end) null else start until end
+    }
+
+    /**
+     * `Ctrl+Shift+K` (cerca ` ``` `) / `Ctrl+Shift+M` (bloco `$$`) do Typora: em cerca do
+     * mesmo tipo, desfaz (vira parágrafo); em cerca do outro tipo, troca o tipo; senão insere
+     * (ver [insertFencedBlock]).
+     */
+    fun toggleFencedBlock(open: String, close: String = open): Boolean {
+        val id = focusedId ?: return false
+        val index = doc.blocks.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        val block = doc.blocks[index]
+        if (block.type == BlockType.FRONT_MATTER) return false
+        val text = editValue.text
+        val inner = unwrapFencedBlock(text)
+        if (inner != null) {
+            val sameKind = text.trimStart().startsWith(open)
+            val newText = if (sameKind) inner else "$open\n$inner\n$close"
+            val cursor = if (sameKind) inner.length else open.length + 1 + inner.length
+            replaceFocusedSource(index, block, newText, cursor)
+            return true
+        }
+        val sel = editValue.selection
+        val splittable = block.type == BlockType.PARAGRAPH || block.type == BlockType.HEADING
+        val r = insertFencedBlock(text, sel.start, sel.end, splittable, open, close)
+        replaceFocusedSource(index, block, r.text, r.cursor.coerceIn(0, r.text.length))
+        return true
+    }
+
+    /** `Ctrl+Home` do Typora: primeiro bloco, cursor no início. */
+    fun jumpToTop(): Boolean {
+        if (doc.blocks.isEmpty()) return false
+        focusBlockIndex(0)
+        return true
+    }
+
+    /** `Ctrl+End` do Typora: último bloco, cursor no fim. */
+    fun jumpToBottom(): Boolean {
+        val last = doc.blocks.lastIndex
+        if (last < 0) return false
+        focusBlockIndex(last)
+        val block = doc.blocks[last]
+        editValue = TextFieldValue(block.source, TextRange(block.source.length))
+        return true
+    }
+
+    /** `Ctrl+J` do Typora: rola a viewport até o bloco do cursor, sem mexer na seleção. */
+    fun jumpToSelection(): Boolean {
+        val id = focusedId ?: return false
+        val index = doc.blocks.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        scrollRequestBlockIndex = index
+        scrollRequestNonce++
         return true
     }
 
