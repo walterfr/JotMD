@@ -194,8 +194,9 @@ No `main`, ainda sem versão (2026-12-02):
   (citação/listas), `Ctrl+[`/`Ctrl+]` (indentar), ``Ctrl+Shift+` `` (código), `Alt+Shift+5`
   (riscado), `Ctrl+Shift+I` (imagem), `Ctrl+L`/`Ctrl+D` (selecionar linha/palavra), ligados em
   `BlockEditor.handleKey` via `EditorState.applyHeadingLevel`/`stepHeadingLevel`/`clearFormat`/
-  `selectLine`/`selectWord` (helper comum `replaceFocusedSource`). Testes JVM verdes; ainda não
-  verificado com teclado físico no tablet.
+  `selectLine`/`selectWord` (helper comum `replaceFocusedSource`). Verificado no tablet
+  (`TB361FU`, Android 16, `adb shell input keycombination`): `Ctrl+2` alterna H2↔parágrafo,
+  `Ctrl+=`/`Ctrl+-`, `Ctrl+\`, `Ctrl+Shift+]`, `Ctrl+L` (sem o marcador de bloco) e `Alt+Shift+5`.
 
 Pendente:
 
@@ -251,6 +252,13 @@ Pendente:
     `withContext(Dispatchers.IO)`, a mudança de chave cancela a corrotina no meio
     da leitura e descarta o intent. Envelopar com `IncomingIntentEvent` e consumir
     no `finally` após o tratamento (`MainActivity.kt`).
+
+14. **Teclado virtual engole `Ctrl+0..9` antes do app.** No Android a tecla passa pelo
+    IME (SwiftKey) ANTES da view; `onPreviewKeyEvent` nunca vê `Ctrl+2`, embora veja
+    `Ctrl+=`. Atalhos com `Ctrl`/`Alt` são tratados em
+    `Modifier.onPreInterceptKeyBeforeSoftKeyboard` (`BlockEditor.FocusedBlockField`), com
+    `onPreviewKeyEvent` como caminho comum (desktop). Teste de atalho em JVM não pega isso:
+    validar no aparelho.
 
 ## Regras de trabalho
 

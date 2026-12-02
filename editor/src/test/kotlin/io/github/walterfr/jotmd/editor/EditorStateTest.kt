@@ -1113,6 +1113,17 @@ class EditorStateTest {
         assertTrue(s.selectWord())
         assertEquals(TextRange(5, 9), s.editValue.selection)
         assertTrue(s.selectLine())
-        assertEquals(TextRange(0, 9), s.editValue.selection)
+        assertEquals(TextRange(2, 9), s.editValue.selection) // sem o "> "
+    }
+
+    @Test
+    fun `Ctrl+L em item de lista não seleciona o marcador`() {
+        val s = EditorState("- Texto\n")
+        s.focus(s.doc.blocks[0])
+        assertTrue(s.selectLine())
+        assertEquals(TextRange(2, 7), s.editValue.selection)
+        s.wrapSelection("~~")
+        assertEquals("- ~~Texto~~\n", s.text())
+        assertEquals(BlockType.UNORDERED_LIST, s.doc.blocks[0].type)
     }
 }

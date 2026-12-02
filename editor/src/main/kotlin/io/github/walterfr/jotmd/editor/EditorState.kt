@@ -364,13 +364,22 @@ class EditorState(initialText: String = "") {
         return true
     }
 
-    /** `Ctrl+L` do Typora: seleciona a linha do cursor no bloco focado. */
+    /**
+     * `Ctrl+L` do Typora: seleciona a linha do cursor no bloco focado, sem o marcador de
+     * bloco (`#`, `>`, `- `, `1. `, `- [ ] `) — no Typora ele fica escondido e não entra
+     * na seleção; incluí-lo faria `Alt+Shift+5` virar `~~- item~~` e quebrar a lista.
+     */
     fun selectLine(): Boolean {
         if (focusedId == null) return false
         val text = editValue.text
         val cursor = editValue.selection.min.coerceIn(0, text.length)
-        val start = text.lastIndexOf('\n', cursor - 1) + 1
+        var start = text.lastIndexOf('\n', cursor - 1) + 1
         val end = text.indexOf('\n', cursor).let { if (it < 0) text.length else it }
+        while (start < end && (text[start] == ' ' || text[start] == '\t')) start++
+        val rest = text.substring(start, end)
+        val marker = listOf(HEADING_MARKER_REGEX, QUOTE_MARKER_REGEX, TASK_MARKER_REGEX, BULLET_MARKER_REGEX, ORDERED_MARKER_REGEX)
+            .firstNotNullOfOrNull { it.find(rest) }?.value?.length ?: 0
+        if (marker < rest.length) start += marker
         editValue = editValue.copy(selection = TextRange(start, end))
         return true
     }

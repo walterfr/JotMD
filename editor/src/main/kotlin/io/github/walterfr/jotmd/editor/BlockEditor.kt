@@ -27,7 +27,9 @@ import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
@@ -137,6 +139,7 @@ fun BlockEditor(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun FocusedBlockField(
     block: Block,
@@ -179,6 +182,11 @@ private fun FocusedBlockField(
             .onFocusChanged { info ->
                 if (info.isFocused) hadFocus = true
                 else if (hadFocus) state.release(block.id)
+            }
+            // No Android o teclado virtual (ex.: SwiftKey) recebe a tecla ANTES da view e
+            // engole Ctrl+0..9; os atalhos com Ctrl/Alt precisam ser tratados antes dele.
+            .onPreInterceptKeyBeforeSoftKeyboard { event ->
+                (event.isCtrlPressed || event.isAltPressed) && handleKey(event, block, state)
             }
             .onPreviewKeyEvent { event -> handleKey(event, block, state) },
         textStyle = sourceStyle,
