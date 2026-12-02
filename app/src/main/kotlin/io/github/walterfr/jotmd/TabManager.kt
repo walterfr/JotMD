@@ -114,6 +114,24 @@ class TabManager(
     ): EditorTab =
         openOrFocus(key = null, title = title, text = text, session = null, draftId = draftId)
 
+    // Chaves (URIs) das abas fechadas, a mais recente no fim; alimenta Ctrl+Shift+T.
+    private val closedKeys = ArrayDeque<String>()
+
+    /** Retira a chave da última aba fechada que não esteja aberta de novo. */
+    fun popLastClosedKey(): String? {
+        while (closedKeys.isNotEmpty()) {
+            val key = closedKeys.removeLast()
+            if (_tabs.none { it.key == key }) return key
+        }
+        return null
+    }
+
+    /** Ativa a aba vizinha (com volta ao início/fim); [step] = 1 avança, -1 recua. */
+    fun selectRelative(step: Int) {
+        val idx = _tabs.indexOfFirst { it.id == activeTabId }
+        activeTabId = _tabs[Math.floorMod(idx + step, _tabs.size)].id
+    }
+
     fun select(id: Long) {
         if (_tabs.any { it.id == id }) {
             activeTabId = id
@@ -188,6 +206,7 @@ class TabManager(
             return false
         }
         val wasActive = tab.id == activeTabId
+        tab.key?.let { closedKeys.addLast(it) }
         _tabs.removeAt(idx)
         if (_tabs.isEmpty()) {
             newEmptyTab(title = emptyTitle)

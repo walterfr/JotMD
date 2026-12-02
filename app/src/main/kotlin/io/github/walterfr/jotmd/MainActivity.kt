@@ -75,6 +75,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberUpdatedState
@@ -254,6 +265,7 @@ class MainActivity : ComponentActivity() {
  * Grava arquivos abertos por SAF e rascunhos locais das abas sem arquivo.
  * Falha de escrita aparece no cabeçalho.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun EditorHostScreen(
     prefs: android.content.SharedPreferences,
@@ -879,7 +891,112 @@ private fun EditorHostScreen(
     val onLinkRef = rememberUpdatedState(onLink)
     val uriHandler = remember { object : UriHandler { override fun openUri(uri: String) = onLinkRef.value(uri) } }
 
+    fun selectTab(tab: EditorTab) {
+        val current = tabManager.activeTab
+        if (tab.id != current.id) {
+            flushTab(current)
+            tabManager.select(tab.id)
+            notice = null
+        }
+    }
+
+    fun closeTab(tab: EditorTab) {
+        val wasActive = tab.id == tabManager.activeTab.id
+        val draftToDelete = tab.draftId
+        val closed = tabManager.close(tab.id, emptyTitle = s.untitled) { t ->
+            if (t.session != null) flushTab(t) else true
+        }
+        if (closed) {
+            listStates.remove(tab.id)
+            if (draftToDelete != null) {
+                scope.launch(Dispatchers.IO) {
+                    draftRepo.deleteDraft(draftToDelete)
+                    draftRepo.pruneOldDrafts(20)
+                }
+            }
+            if (wasActive) notice = null
+        }
+    }
+
+    fun newTab() {
+        flushTab(tabManager.activeTab)
+        val created = tabManager.newEmptyTab(title = s.untitled)
+        created.editorState.applyPreferences(prefsState)
+        notice = null
+    }
+
+    fun launchSaveAs() {
+        val base = tabManager.activeTab.title.substringBeforeLast('.').ifBlank { s.untitled }
+        saveAsLauncher.launch("$base.md")
+    }
+
+    fun openDrawerOn(tab: DrawerTab) {
+        drawerTab = tab
+        keyboardController?.hide()
+        scope.launch { drawerState.open() }
+    }
+
+    // Atalhos de arquivo/exibição do Typora (DESIGN.md §7) para teclado físico.
+    // Devolve true só quando uma ação rodou; o resto segue para o editor.
+    fun runShortcut(shortcut: AppShortcut): Boolean {
+        val tab = tabManager.activeTab
+        when (shortcut) {
+            AppShortcut.NEW_TAB -> newTab()
+            AppShortcut.OPEN -> open.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+            // Sem arquivo vinculado, salvar vira "Salvar como..." (como no Typora).
+            AppShortcut.SAVE -> if (tab.session == null) {
+                launchSaveAs()
+            } else if (flushTab(tab)) {
+                notice = "${s.savedNotice}: ${tab.title}"
+            }
+            AppShortcut.SAVE_AS -> launchSaveAs()
+            AppShortcut.CLOSE_TAB -> closeTab(tab)
+            AppShortcut.REOPEN_CLOSED_TAB -> {
+                val key = tabManager.popLastClosedKey() ?: return false
+                openUri(Uri.parse(key))
+            }
+            AppShortcut.NEXT_TAB, AppShortcut.PREV_TAB -> {
+                if (tabManager.tabs.size < 2) return false
+                flushTab(tab)
+                tabManager.selectRelative(if (shortcut == AppShortcut.NEXT_TAB) 1 else -1)
+                notice = null
+            }
+            // A barra de busca já traz o campo Substituir: Ctrl+F e Ctrl+H abrem a mesma barra.
+            AppShortcut.FIND, AppShortcut.REPLACE -> showFindBar = true
+            AppShortcut.PREFERENCES -> showPrefsDialog = true
+            AppShortcut.TOGGLE_SIDEBAR -> if (drawerState.isOpen) {
+                scope.launch { drawerState.close() }
+            } else {
+                openDrawerOn(drawerTab)
+            }
+            AppShortcut.SIDEBAR_OUTLINE -> openDrawerOn(DrawerTab.OUTLINE)
+            AppShortcut.SIDEBAR_FILES -> openDrawerOn(DrawerTab.FILES)
+            AppShortcut.FOCUS_MODE -> tab.editorState.toggleFocusMode()
+            AppShortcut.TYPEWRITER_MODE -> tab.editorState.toggleTypewriterMode()
+            // Zoom = tamanho da fonte do editor; normalized() limita a 12..24 sp.
+            AppShortcut.ZOOM_IN -> onUpdatePrefs(prefsState.copy(fontSizeSp = prefsState.fontSizeSp + 1f))
+            AppShortcut.ZOOM_OUT -> onUpdatePrefs(prefsState.copy(fontSizeSp = prefsState.fontSizeSp - 1f))
+            AppShortcut.ZOOM_RESET -> onUpdatePrefs(prefsState.copy(fontSizeSp = EditorPrefs().fontSizeSp))
+        }
+        return true
+    }
+
+    fun handleShortcutKey(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown) return false
+        val shortcut = appShortcutFor(event.key, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed)
+            ?: return false
+        return runShortcut(shortcut)
+    }
+
     ModalNavigationDrawer(
+        modifier = Modifier
+            // No Android o teclado virtual vê a tecla antes da view e engole Ctrl+dígito
+            // (armadilha 14); por isso Ctrl/Alt/F-keys são interceptados antes dele.
+            .onPreInterceptKeyBeforeSoftKeyboard { event ->
+                (event.isCtrlPressed || event.isAltPressed || event.key == Key.F8 || event.key == Key.F9) &&
+                    handleShortcutKey(event)
+            }
+            .onPreviewKeyEvent { event -> handleShortcutKey(event) },
         drawerState = drawerState,
         // Arrastar na borda brigaria com seleção de texto; o painel abre pelo botão.
         gesturesEnabled = drawerState.isOpen,
@@ -1366,37 +1483,9 @@ private fun EditorHostScreen(
                 tabs = tabManager.tabs,
                 activeTabId = activeTab.id,
                 listState = tabRowState,
-                onSelect = { tab ->
-                    val current = tabManager.activeTab
-                    if (tab.id != current.id) {
-                        flushTab(current)
-                        tabManager.select(tab.id)
-                        notice = null
-                    }
-                },
-                onClose = { tab ->
-                    val wasActive = tab.id == tabManager.activeTab.id
-                    val draftToDelete = tab.draftId
-                    val closed = tabManager.close(tab.id, emptyTitle = s.untitled) { t ->
-                        if (t.session != null) flushTab(t) else true
-                    }
-                    if (closed) {
-                        listStates.remove(tab.id)
-                        if (draftToDelete != null) {
-                            scope.launch(Dispatchers.IO) {
-                                draftRepo.deleteDraft(draftToDelete)
-                                draftRepo.pruneOldDrafts(20)
-                            }
-                        }
-                        if (wasActive) notice = null
-                    }
-                },
-                onNewTab = {
-                    flushTab(tabManager.activeTab)
-                    val created = tabManager.newEmptyTab(title = s.untitled)
-                    created.editorState.applyPreferences(prefsState)
-                    notice = null
-                },
+                onSelect = { tab -> selectTab(tab) },
+                onClose = { tab -> closeTab(tab) },
+                onNewTab = { newTab() },
             )
             HorizontalDivider()
             CompositionLocalProvider(LocalUriHandler provides uriHandler) {

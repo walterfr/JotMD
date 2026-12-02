@@ -125,6 +125,32 @@ class TabManagerTest {
     }
 
     @Test
+    fun `popLastClosedKey devolve abas fechadas da mais recente e pula as reabertas`() {
+        val tm = TabManager(initialTitle = "a.md", initialText = "a\n", initialKey = "k1")
+        val t2 = tm.openOrFocus("k2", "b.md", "b\n")
+        val t3 = tm.openOrFocus("k3", "c.md", "c\n")
+        val blank = tm.newEmptyTab()
+        assertTrue(tm.close(t2.id))
+        assertTrue(tm.close(t3.id))
+        assertTrue(tm.close(blank.id)) // sem chave: não entra na pilha
+
+        assertEquals("k3", tm.popLastClosedKey())
+        tm.openOrFocus("k2", "b.md", "b\n") // reaberta por outro caminho
+        assertNull(tm.popLastClosedKey())
+    }
+
+    @Test
+    fun `selectRelative circula entre as abas`() {
+        val tm = TabManager(initialTitle = "a.md", initialText = "a\n", initialKey = "k1")
+        val t1 = tm.tabs[0]
+        val t2 = tm.openOrFocus("k2", "b.md", "b\n")
+        tm.selectRelative(1)
+        assertEquals(t1.id, tm.activeTabId)
+        tm.selectRelative(-1)
+        assertEquals(t2.id, tm.activeTabId)
+    }
+
+    @Test
     fun `close na ultima aba cria nova aba Sem Titulo vazia`() {
         val tm = TabManager(initialTitle = "a.md", initialText = "conteudo\n", initialKey = "k1")
         val originalId = tm.activeTabId
