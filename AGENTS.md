@@ -252,7 +252,11 @@ Pendente:
 - **Execução em paralelo com múltiplos subagentes:** tarefas ou features
   independentes devem ser sempre paralelizadas usando múltiplos subagentes
   (`invoke_subagent`) com conjuntos disjuntos de arquivos, consolidando o
-  build/testes na thread principal.
+  build/testes na thread principal. Antes de lançar, fixar as assinaturas
+  (contratos) entre as partes; cada subagente que roda Gradle trabalha em
+  worktree isolada e commita no próprio branch; a thread principal faz a
+  fiação (ex.: `EditorState`/`BlockEditor`) enquanto eles trabalham e depois
+  mescla, roda `test` + `assembleDebug` e commita.
 - **Releases automáticas (GitHub Actions) & Pride Versioning:** versionamento
   segue o [**Pride Versioning**](https://pridever.org/) (`PROUD.DEFAULT.SHAME`).
   Tags `v*` disparam `.github/workflows/release.yml` (`.apk` Android,
