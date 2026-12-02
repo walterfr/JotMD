@@ -196,6 +196,22 @@ class MainActivity : ComponentActivity() {
     private var incomingSeq = 0L
     private var incomingEvent by mutableStateOf<IncomingIntentEvent<Intent>?>(null)
 
+    /** Atalhos do app registrados pela tela; usados quando nenhum nó do Compose tem foco. */
+    private var shortcutRunner: ((AppShortcut) -> Boolean)? = null
+
+    /**
+     * Sem bloco focado (ex.: logo após trocar de aba) a tecla não passa pelos modificadores
+     * do Compose; a Activity ainda a recebe. Com bloco focado, o
+     * `onPreInterceptKeyBeforeSoftKeyboard` da tela já consumiu antes de chegar aqui.
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            val shortcut = appShortcutFor(Key(event.keyCode), event.isCtrlPressed, event.isShiftPressed, event.isAltPressed)
+            if (shortcut != null && shortcutRunner?.invoke(shortcut) == true) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         incomingEvent = intent?.let { IncomingIntentEvent(++incomingSeq, it) }
@@ -241,6 +257,7 @@ class MainActivity : ComponentActivity() {
                             },
                             incomingEvent = incomingEvent,
                             onConsumeIntent = { seq -> incomingEvent = consumeIncomingEvent(incomingEvent, seq) },
+                            onRegisterShortcuts = { shortcutRunner = it },
                         )
                     }
                 }
@@ -273,6 +290,7 @@ private fun EditorHostScreen(
     onUpdatePrefs: (EditorPrefs) -> Unit,
     incomingEvent: IncomingIntentEvent<Intent>?,
     onConsumeIntent: (Long) -> Unit,
+    onRegisterShortcuts: (((AppShortcut) -> Boolean)?) -> Unit = {},
 ) {
     val s = LocalJotStrings.current
     val isDark = prefsState.themePreset.isDark
@@ -979,6 +997,12 @@ private fun EditorHostScreen(
             AppShortcut.ZOOM_RESET -> onUpdatePrefs(prefsState.copy(fontSizeSp = EditorPrefs().fontSizeSp))
         }
         return true
+    }
+
+    val runShortcutRef = rememberUpdatedState<(AppShortcut) -> Boolean> { runShortcut(it) }
+    DisposableEffect(Unit) {
+        onRegisterShortcuts { runShortcutRef.value(it) }
+        onDispose { onRegisterShortcuts(null) }
     }
 
     fun handleShortcutKey(event: KeyEvent): Boolean {
