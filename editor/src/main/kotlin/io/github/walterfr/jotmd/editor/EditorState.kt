@@ -19,6 +19,10 @@ import io.github.walterfr.jotmd.core.serialize
 import io.github.walterfr.jotmd.editor.ops.SmartBackspace
 import io.github.walterfr.jotmd.editor.ops.SmartDelete
 import io.github.walterfr.jotmd.editor.ops.SmartEnter
+import io.github.walterfr.jotmd.editor.ops.HeadingChange
+import io.github.walterfr.jotmd.editor.ops.changeHeadingLevel as headingLevelStep
+import io.github.walterfr.jotmd.editor.ops.clearInlineFormat
+import io.github.walterfr.jotmd.editor.ops.setHeadingLevel as headingLevelSet
 import io.github.walterfr.jotmd.editor.ops.UndoFrame
 import io.github.walterfr.jotmd.editor.ops.UndoStack
 import io.github.walterfr.jotmd.editor.ops.activeLine1Based
@@ -324,6 +328,66 @@ class EditorState(initialText: String = "") {
             }
             ActiveLineEdit(localEditOffset = indentLen, removeLen = removeLen, insert = insert)
         }
+    }
+
+    /** `Ctrl+=` / `Ctrl+-` do Typora (ver [headingLevelStep]). Só parágrafo e título. */
+    fun stepHeadingLevel(increase: Boolean): Boolean =
+        applyHeadingChange { text, cursor -> headingLevelStep(text, cursor, increase) }
+
+    /** `Ctrl+1..6` / `Ctrl+0` do Typora (ver [headingLevelSet]); mesmo nível alterna para parágrafo. */
+    fun applyHeadingLevel(level: Int): Boolean =
+        applyHeadingChange { text, cursor -> headingLevelSet(text, cursor, level) }
+
+    private fun applyHeadingChange(compute: (String, Int) -> HeadingChange?): Boolean {
+        val id = focusedId ?: return false
+        val index = doc.blocks.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        val block = doc.blocks[index]
+        // Typora: em lista, citação, tabela etc. o atalho de título não faz nada.
+        if (block.type != BlockType.PARAGRAPH && block.type != BlockType.HEADING) return false
+        val text = editValue.text
+        val change = compute(text, editValue.selection.start.coerceIn(0, text.length)) ?: return false
+        replaceFocusedSource(index, block, change.text, change.cursor.coerceIn(0, change.text.length))
+        return true
+    }
+
+    /** `Ctrl+\` do Typora: tira a formatação inline do bloco focado inteiro (ver [clearInlineFormat]). */
+    fun clearFormat(): Boolean {
+        val id = focusedId ?: return false
+        val index = doc.blocks.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        val text = editValue.text
+        val cleared = clearInlineFormat(text)
+        if (cleared == text) return false
+        val cursor = editValue.selection.end.coerceIn(0, cleared.length)
+        replaceFocusedSource(index, doc.blocks[index], cleared, cursor)
+        return true
+    }
+
+    /** `Ctrl+L` do Typora: seleciona a linha do cursor no bloco focado. */
+    fun selectLine(): Boolean {
+        if (focusedId == null) return false
+        val text = editValue.text
+        val cursor = editValue.selection.min.coerceIn(0, text.length)
+        val start = text.lastIndexOf('\n', cursor - 1) + 1
+        val end = text.indexOf('\n', cursor).let { if (it < 0) text.length else it }
+        editValue = editValue.copy(selection = TextRange(start, end))
+        return true
+    }
+
+    /** `Ctrl+D` do Typora: seleciona a palavra sob o cursor (letras, dígitos e `_`). */
+    fun selectWord(): Boolean {
+        if (focusedId == null) return false
+        val text = editValue.text
+        val cursor = editValue.selection.min.coerceIn(0, text.length)
+        fun isWord(c: Char) = c.isLetterOrDigit() || c == '_'
+        var start = cursor
+        while (start > 0 && isWord(text[start - 1])) start--
+        var end = cursor
+        while (end < text.length && isWord(text[end])) end++
+        if (start == end) return false
+        editValue = editValue.copy(selection = TextRange(start, end))
+        return true
     }
 
     /**
@@ -1058,7 +1122,16 @@ class EditorState(initialText: String = "") {
         }
         val newStart = adjust(editValue.selection.start)
         val newEnd = adjust(editValue.selection.end)
+        replaceFocusedSource(index, block, newText, newStart, newEnd)
+        return true
+    }
 
+    /**
+     * Troca o texto inteiro do bloco focado (com undo) e reclassifica o tipo; se o
+     * novo texto virou vários blocos (ex.: título no meio de um parágrafo), reparseia
+     * a cauda e foca onde o cursor caiu.
+     */
+    private fun replaceFocusedSource(index: Int, block: Block, newText: String, newStart: Int, newEnd: Int = newStart) {
         recordUndoCheckpoint()
         editValue = TextFieldValue(newText, TextRange(newStart, newEnd))
         clearStaleEcho()
@@ -1080,7 +1153,6 @@ class EditorState(initialText: String = "") {
                 clearStaleEcho()
             }
         }
-        return true
     }
 
     private companion object {

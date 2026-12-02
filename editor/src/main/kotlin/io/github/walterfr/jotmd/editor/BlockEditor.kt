@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
@@ -226,7 +227,9 @@ private fun SourceGutter(text: String) {
 
 /**
  * Enter, Backspace no início, Delete no fim, `Tab`/`Shift+Tab`, `↑`/`↓` nas
- * bordas e atalhos `Ctrl+*` (`B`, `I`, `U`, `K`, `T`, `Z`, `Y`, `Shift+Z`, `/`).
+ * bordas e atalhos `Ctrl+*` (`B`, `I`, `U`, `K`, `T`, `Z`, `Y`, `Shift+Z`, `/`) e os de
+ * Parágrafo/Formato/seleção do Typora (`0..6`, `=`, `-`, `\`, `Shift+Q/[/]/\``/I`,
+ * `[`, `]`, `L`, `D`, `Alt+Shift+5`) — tabela em DESIGN.md §7.
  */
 private fun handleKey(event: KeyEvent, block: Block, state: EditorState): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
@@ -246,6 +249,31 @@ private fun handleKey(event: KeyEvent, block: Block, state: EditorState): Boolea
             state.undo()
             true
         }
+        // Atalhos de Parágrafo/Formato do Typora (Windows/Linux) — DESIGN.md §7.
+        event.isCtrlPressed && !event.isShiftPressed && event.key in HEADING_KEYS ->
+            state.applyHeadingLevel(HEADING_KEYS.getValue(event.key))
+        event.isCtrlPressed && !event.isShiftPressed && event.key == Key.Equals -> state.stepHeadingLevel(increase = true)
+        event.isCtrlPressed && !event.isShiftPressed && event.key == Key.Minus -> state.stepHeadingLevel(increase = false)
+        event.isCtrlPressed && event.key == Key.Backslash -> state.clearFormat()
+        event.isCtrlPressed && event.isShiftPressed && event.key == Key.Q -> state.toggleLinePrefix("> ")
+        event.isCtrlPressed && event.isShiftPressed && event.key == Key.LeftBracket -> state.toggleLinePrefix("1. ")
+        event.isCtrlPressed && event.isShiftPressed && event.key == Key.RightBracket -> state.toggleLinePrefix("- ")
+        event.isCtrlPressed && !event.isShiftPressed && event.key == Key.LeftBracket -> state.tabAtCursor(shift = false)
+        event.isCtrlPressed && !event.isShiftPressed && event.key == Key.RightBracket -> state.tabAtCursor(shift = true)
+        event.isCtrlPressed && event.isShiftPressed && event.key == Key.Grave -> {
+            state.wrapSelection("`")
+            true
+        }
+        event.isAltPressed && event.isShiftPressed && event.key == Key.Five -> {
+            state.wrapSelection("~~")
+            true
+        }
+        event.isCtrlPressed && event.isShiftPressed && event.key == Key.I -> {
+            state.wrapSelection("![", "]()")
+            true
+        }
+        event.isCtrlPressed && !event.isShiftPressed && event.key == Key.L -> state.selectLine()
+        event.isCtrlPressed && !event.isShiftPressed && event.key == Key.D -> state.selectWord()
         event.isCtrlPressed && event.key == Key.B -> {
             state.wrapSelection("**")
             true
@@ -290,6 +318,11 @@ private fun handleKey(event: KeyEvent, block: Block, state: EditorState): Boolea
         else -> false
     }
 }
+
+/** `Ctrl+0` = parágrafo, `Ctrl+1..6` = H1..H6. */
+private val HEADING_KEYS = mapOf(
+    Key.Zero to 0, Key.One to 1, Key.Two to 2, Key.Three to 3, Key.Four to 4, Key.Five to 5, Key.Six to 6,
+)
 
 private fun isSplittable(type: BlockType) = type == BlockType.PARAGRAPH || type == BlockType.HEADING
 

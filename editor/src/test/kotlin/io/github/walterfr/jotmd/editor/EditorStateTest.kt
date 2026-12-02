@@ -1048,4 +1048,71 @@ class EditorStateTest {
         assertEquals(TextRange(5), s.editValue.selection) // 4 + 1
         assertEquals("ver []()docs aqui", s.doc.blocks[0].source)
     }
+
+    // ---- atalhos do Typora (DESIGN.md §7) ----
+
+    @Test
+    fun `Ctrl+2 vira H2, repetir volta a parágrafo, com undo`() {
+        val s = EditorState("texto\n")
+        s.focus(s.doc.blocks[0])
+        assertTrue(s.applyHeadingLevel(2))
+        assertEquals("## texto\n", s.text())
+        assertEquals(BlockType.HEADING, s.doc.blocks[0].type)
+        Thread.sleep(600) // fora da janela de coalescência do undo
+        assertTrue(s.applyHeadingLevel(2))
+        assertEquals("texto\n", s.text())
+        assertEquals(BlockType.PARAGRAPH, s.doc.blocks[0].type)
+        s.undo()
+        assertEquals("## texto\n", s.text())
+    }
+
+    @Test
+    fun `Ctrl+= e Ctrl+- seguem a escada do Typora`() {
+        val s = EditorState("texto\n")
+        s.focus(s.doc.blocks[0])
+        assertFalse(s.stepHeadingLevel(increase = false)) // parágrafo não desce
+        assertTrue(s.stepHeadingLevel(increase = true))
+        assertEquals("###### texto\n", s.text())
+        assertTrue(s.stepHeadingLevel(increase = false))
+        assertEquals("texto\n", s.text())
+    }
+
+    @Test
+    fun `título no meio de parágrafo de várias linhas divide em três blocos`() {
+        val s = EditorState("a\nb\nc\n")
+        s.focus(s.doc.blocks[0])
+        s.edit(TextFieldValue("a\nb\nc", TextRange(2)))
+        assertTrue(s.applyHeadingLevel(1))
+        assertEquals("a\n\n# b\n\nc\n", s.text())
+        assertEquals(listOf(BlockType.PARAGRAPH, BlockType.HEADING, BlockType.PARAGRAPH), s.doc.blocks.map { it.type })
+        assertEquals(s.doc.blocks[1].id, s.focusedId)
+    }
+
+    @Test
+    fun `atalho de título não mexe em lista`() {
+        val s = EditorState("- item\n")
+        s.focus(s.doc.blocks[0])
+        assertFalse(s.applyHeadingLevel(1))
+        assertEquals("- item\n", s.text())
+    }
+
+    @Test
+    fun `Ctrl+barra invertida limpa a formatação do bloco inteiro`() {
+        val s = EditorState("um **dois** [três](u)\n")
+        s.focus(s.doc.blocks[0])
+        assertTrue(s.clearFormat())
+        assertEquals("um dois três\n", s.text())
+        assertFalse(s.clearFormat())
+    }
+
+    @Test
+    fun `Ctrl+L seleciona a linha e Ctrl+D a palavra`() {
+        val s = EditorState("> um dois\n> tres\n")
+        s.focus(s.doc.blocks[0])
+        s.edit(TextFieldValue("> um dois\n> tres", TextRange(6)))
+        assertTrue(s.selectWord())
+        assertEquals(TextRange(5, 9), s.editValue.selection)
+        assertTrue(s.selectLine())
+        assertEquals(TextRange(0, 9), s.editValue.selection)
+    }
 }

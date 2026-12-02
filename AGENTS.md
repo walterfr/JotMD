@@ -184,8 +184,24 @@ Concluído em `v0.6.1` (`versionCode 12`):
 
 - **Compatibilidade OpenJDK 21 (F-Droid buildserver):** removida trava `jvmToolchain(17)` em `core-md/build.gradle.kts` em favor de `sourceCompatibility`/`targetCompatibility` 17 + `compilerOptions.jvmTarget = JVM_17`; receita `fdroid/io.github.walterfr.jotmd.yml` ajustada (`AutoUpdateMode: Version`, categorias ordenadas, LF) no MR `!59583`.
 
+No `main`, ainda sem versão (2026-12-02):
+
+- **Atalhos do Typora (DESIGN.md §7):** `ops/HeadingOps.kt` (`Ctrl+0..6`, `Ctrl+=`/`Ctrl+-`:
+  escada parágrafo↔H6…H1, mesmo nível alterna para parágrafo, só a linha do cursor vira
+  título em parágrafo de várias linhas, setext preservado em H1/H2), `ops/ClearFormat.kt`
+  (`Ctrl+\` limpa marcadores inline do bloco inteiro; mantém imagem, `$math$`, `[^id]`,
+  `[[wiki]]`, `#tag`, comentários HTML), mais `Ctrl+Shift+Q` / `Ctrl+Shift+[` / `Ctrl+Shift+]`
+  (citação/listas), `Ctrl+[`/`Ctrl+]` (indentar), ``Ctrl+Shift+` `` (código), `Alt+Shift+5`
+  (riscado), `Ctrl+Shift+I` (imagem), `Ctrl+L`/`Ctrl+D` (selecionar linha/palavra), ligados em
+  `BlockEditor.handleKey` via `EditorState.applyHeadingLevel`/`stepHeadingLevel`/`clearFormat`/
+  `selectLine`/`selectWord` (helper comum `replaceFocusedSource`). Testes JVM verdes; ainda não
+  verificado com teclado físico no tablet.
+
 Pendente:
 
+- Atalhos restantes do §7: `Ctrl+Shift+K`/`Ctrl+Shift+M` (cerca/math), `Ctrl+Home`/`Ctrl+End`
+  (precisa rolar o `LazyColumn`), `Ctrl+E`, `Ctrl+Shift+D`, `Ctrl+J`, `Ctrl+H`,
+  `Ctrl+Shift+C`, arquivo/exibição (`Ctrl+N/O/W`, `Ctrl+Shift+T`, `F8`/`F9`/`F11`, `Ctrl+Tab`, zoom).
 - Acompanhar aprovação/merge do MR `!59583` no `fdroiddata` (`fdroid/io.github.walterfr.jotmd.yml` → `metadata/io.github.walterfr.jotmd.yml`).
 
 ## Armadilhas já pagas (não repetir)
