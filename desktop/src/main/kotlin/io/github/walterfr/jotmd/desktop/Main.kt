@@ -61,7 +61,6 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -78,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import io.github.walterfr.jotmd.core.OutlineEntry
@@ -204,12 +204,8 @@ fun main(args: Array<String>) = application {
     var rootDir by remember { mutableStateOf(startupState.second) }
 
     val scope = rememberCoroutineScope()
-    var saveAction by remember { mutableStateOf<() -> Unit>({}) }
-    var findAction by remember { mutableStateOf<() -> Unit>({}) }
-    var quickOpenAction by remember { mutableStateOf<() -> Unit>({}) }
-    var insertTableAction by remember { mutableStateOf<() -> Unit>({}) }
-    var richPasteAction by remember { mutableStateOf<() -> Unit>({}) }
-    var escapeAction by remember { mutableStateOf<() -> Boolean>({ false }) }
+    var shortcutAction by remember { mutableStateOf<(DesktopShortcut) -> Boolean>({ false }) }
+    val windowState = rememberWindowState(width = 1120.dp, height = 760.dp)
 
     val strings = remember(prefsState.language) { stringsFor(prefsState.language) }
     val isDark = prefsState.themePreset.isDark
@@ -267,18 +263,25 @@ fun main(args: Array<String>) = application {
         },
         title = "JotMD — $dirtyMark${active?.title ?: strings.untitled}",
         icon = remember { loadWindowIcon() },
-        state = rememberWindowState(width = 1120.dp, height = 760.dp),
+        state = windowState,
         onPreviewKeyEvent = { event ->
-            handleWindowShortcut(
-                event = event,
-                onSave = saveAction,
-                onFind = findAction,
-                onQuickOpen = quickOpenAction,
-                onToggleSource = { active?.editorState?.toggleSourceMode() },
-                onInsertTable = insertTableAction,
-                onRichPaste = richPasteAction,
-                onEscape = escapeAction,
-            )
+            val shortcut = if (event.type == KeyEventType.KeyDown) {
+                desktopShortcutFor(event.key, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed)
+            } else {
+                null
+            }
+            when (shortcut) {
+                null -> false
+                DesktopShortcut.FULLSCREEN -> {
+                    windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) {
+                        WindowPlacement.Floating
+                    } else {
+                        WindowPlacement.Fullscreen
+                    }
+                    true
+                }
+                else -> shortcutAction(shortcut)
+            }
         },
     ) {
         CompositionLocalProvider(LocalJotStrings provides strings) {
@@ -302,12 +305,7 @@ fun main(args: Array<String>) = application {
                         val next = MdTokens.cycleThemePreset()
                         prefsState = prefsState.copy(themePreset = next)
                     },
-                    onRegisterSave = { saveAction = it },
-                    onRegisterFind = { findAction = it },
-                    onRegisterQuickOpen = { quickOpenAction = it },
-                    onRegisterInsertTable = { insertTableAction = it },
-                    onRegisterRichPaste = { richPasteAction = it },
-                    onRegisterEscape = { escapeAction = it },
+                    onRegisterShortcut = { shortcutAction = it },
                     onLaunch = { block -> scope.launch { block() } },
                 )
             }
@@ -315,44 +313,63 @@ fun main(args: Array<String>) = application {
     }
 }
 
-private fun handleWindowShortcut(
-    event: KeyEvent,
-    onSave: () -> Unit,
-    onFind: () -> Unit,
-    onQuickOpen: () -> Unit,
-    onToggleSource: () -> Unit,
-    onInsertTable: () -> Unit,
-    onRichPaste: () -> Unit,
-    onEscape: () -> Boolean,
-): Boolean {
-    if (event.type != KeyEventType.KeyDown) return false
-    return when {
-        event.isCtrlPressed && event.key == Key.S -> {
-            onSave()
-            true
+/** Ações de janela do desktop (menus Arquivo/Editar/Exibir do Typora, DESIGN.md §7). */
+internal enum class DesktopShortcut {
+    NEW_TAB, OPEN, SAVE, SAVE_AS, CLOSE_TAB, REOPEN_CLOSED_TAB, NEXT_TAB, PREV_TAB,
+    FIND, QUICK_OPEN, PREFERENCES, TOGGLE_SOURCE, INSERT_TABLE, RICH_PASTE,
+    TOGGLE_SIDEBAR, SIDEBAR_OUTLINE, SIDEBAR_FILES, FOCUS_MODE, TYPEWRITER_MODE, FULLSCREEN,
+    ZOOM_IN, ZOOM_OUT, ZOOM_RESET, ESCAPE,
+}
+
+/**
+ * Tecla + modificadores → ação de janela; `null` deixa o evento seguir para o editor
+ * (que trata `Ctrl+B/I/0..6/=/-` etc.). `Ctrl+S/F/P//` aceitam qualquer modificador extra,
+ * como antes, exceto as combinações com `Shift` mapeadas aqui.
+ */
+internal fun desktopShortcutFor(key: Key, ctrl: Boolean, shift: Boolean, alt: Boolean): DesktopShortcut? {
+    if (key == Key.Escape) return DesktopShortcut.ESCAPE
+    if (!ctrl) {
+        if (shift || alt) return null
+        return when (key) {
+            Key.F8 -> DesktopShortcut.FOCUS_MODE
+            Key.F9 -> DesktopShortcut.TYPEWRITER_MODE
+            Key.F11 -> DesktopShortcut.FULLSCREEN
+            else -> null
         }
-        event.isCtrlPressed && event.key == Key.F -> {
-            onFind()
-            true
+    }
+    if (key == Key.Tab && !alt) return if (shift) DesktopShortcut.PREV_TAB else DesktopShortcut.NEXT_TAB
+    if (shift && !alt) {
+        when (key) {
+            Key.S -> return DesktopShortcut.SAVE_AS
+            Key.T -> return DesktopShortcut.REOPEN_CLOSED_TAB
+            Key.V -> return DesktopShortcut.RICH_PASTE
+            Key.L -> return DesktopShortcut.TOGGLE_SIDEBAR
+            Key.One -> return DesktopShortcut.SIDEBAR_OUTLINE
+            Key.Three -> return DesktopShortcut.SIDEBAR_FILES
+            Key.Equals, Key.Plus, Key.NumPadAdd -> return DesktopShortcut.ZOOM_IN
+            Key.Minus, Key.NumPadSubtract -> return DesktopShortcut.ZOOM_OUT
+            Key.Zero -> return DesktopShortcut.ZOOM_RESET
         }
-        event.isCtrlPressed && event.key == Key.P -> {
-            onQuickOpen()
-            true
+    }
+    return when (key) {
+        Key.S -> DesktopShortcut.SAVE
+        Key.F -> DesktopShortcut.FIND
+        Key.P -> DesktopShortcut.QUICK_OPEN
+        Key.Slash -> DesktopShortcut.TOGGLE_SOURCE
+        else -> if (shift || alt) {
+            null
+        } else {
+            when (key) {
+                Key.N -> DesktopShortcut.NEW_TAB
+                Key.O -> DesktopShortcut.OPEN
+                Key.W -> DesktopShortcut.CLOSE_TAB
+                // A barra de busca já traz o campo Substituir.
+                Key.H -> DesktopShortcut.FIND
+                Key.Comma -> DesktopShortcut.PREFERENCES
+                Key.T -> DesktopShortcut.INSERT_TABLE
+                else -> null
+            }
         }
-        event.isCtrlPressed && event.key == Key.Slash -> {
-            onToggleSource()
-            true
-        }
-        event.isCtrlPressed && event.isShiftPressed && !event.isAltPressed && event.key == Key.V -> {
-            onRichPaste()
-            true
-        }
-        event.isCtrlPressed && !event.isShiftPressed && !event.isAltPressed && event.key == Key.T -> {
-            onInsertTable()
-            true
-        }
-        event.key == Key.Escape -> onEscape()
-        else -> false
     }
 }
 
@@ -368,12 +385,7 @@ private fun DesktopShell(
     onPersistDraft: (DesktopTab) -> Unit,
     onPersistSession: () -> Unit,
     onCycleTheme: () -> Unit,
-    onRegisterSave: (() -> Unit) -> Unit,
-    onRegisterFind: (() -> Unit) -> Unit,
-    onRegisterQuickOpen: (() -> Unit) -> Unit,
-    onRegisterInsertTable: (() -> Unit) -> Unit,
-    onRegisterRichPaste: (() -> Unit) -> Unit,
-    onRegisterEscape: (() -> Boolean) -> Unit,
+    onRegisterShortcut: ((DesktopShortcut) -> Boolean) -> Unit,
     onLaunch: (suspend () -> Unit) -> Unit,
 ) {
     val s = LocalJotStrings.current
@@ -403,6 +415,7 @@ private fun DesktopShell(
     var dialogError by remember { mutableStateOf<String?>(null) }
     var dialogBusy by remember { mutableStateOf(false) }
     val listStates = remember { mutableMapOf<Long, LazyListState>() }
+    val closedFiles = remember { ArrayDeque<Path>() }
 
     val activeTab = tabManager.activeTab
     val invalidRegex = findRegex && findQuery.isNotEmpty() && !isValidSearchRegex(findQuery)
@@ -479,9 +492,9 @@ private fun DesktopShell(
         }
     }
 
-    fun triggerSave() {
+    fun triggerSave(saveAs: Boolean = false) {
         val tab = tabManager.activeTab ?: return
-        if (tab.file != null) {
+        if (tab.file != null && !saveAs) {
             onLaunch {
                 val wrote = withContext(Dispatchers.IO) { saveTabIfChanged(tab) }
                 if (wrote) refreshNonce++
@@ -582,18 +595,65 @@ private fun DesktopShell(
         }
     }
 
-    onRegisterSave(::triggerSave)
-    onRegisterFind {
-        showQuickOpen = false
-        showFindBar = true
+    fun triggerOpen() {
+        onLaunch {
+            val chosen = pickMarkdownFile(ownerWindow, FileDialog.LOAD, rootDir, s)
+                ?: return@onLaunch
+            openFile(chosen)
+        }
     }
-    onRegisterQuickOpen {
-        showQuickOpen = !showQuickOpen
-        if (showQuickOpen) quickOpenQuery = ""
+
+    fun triggerNewTab() {
+        val newTab = tabManager.newEmptyTab(s.untitled)
+        newTab.editorState.applyPreferences(prefs)
+        showNotice(null)
     }
-    onRegisterInsertTable(::triggerInsertTable)
-    onRegisterRichPaste(::triggerRichPaste)
-    onRegisterEscape {
+
+    fun closeTab(id: Long) {
+        val closing = tabManager.tabs.firstOrNull { it.id == id }
+        val closingDraftId = closing?.draftId
+        val closingFile = closing?.file
+        val closed = tabManager.close(id, defaultEmptyTitle = s.untitled)
+        if (closed) {
+            listStates.remove(id)
+            // ponytail: só abas com arquivo voltam no Ctrl+Shift+T; o rascunho é apagado ao fechar.
+            closingFile?.let { closedFiles.addLast(it) }
+            if (closingDraftId != null) {
+                onLaunch {
+                    withContext(Dispatchers.IO) {
+                        configStore.drafts.deleteDraft(closingDraftId)
+                    }
+                }
+            }
+            onLaunch { withContext(Dispatchers.IO) { onPersistSession() } }
+        } else {
+            showNotice(s.saveError, isError = true)
+        }
+    }
+
+    // Mesmo comportamento do botão de índices no rodapé: alterna a aba ou fecha a sidebar.
+    fun toggleSidebarTab(target: SidebarTab) {
+        if (sidebarOpen && sidebarTab == target) {
+            sidebarOpen = false
+        } else {
+            sidebarTab = target
+            sidebarOpen = true
+        }
+    }
+
+    fun stepTab(delta: Int): Boolean {
+        val tabs = tabManager.tabs
+        if (tabs.size < 2) return false
+        val index = tabs.indexOfFirst { it.id == tabManager.activeTab?.id }
+        tabManager.select(tabs[((index + delta) % tabs.size + tabs.size) % tabs.size].id)
+        return true
+    }
+
+    fun setFontSize(sp: Float) {
+        onPrefsChange(prefs.copy(fontSizeSp = sp))
+    }
+
+    fun dismissTopmost(): Boolean =
         when {
             showAboutModal -> {
                 showAboutModal = false
@@ -624,6 +684,43 @@ private fun DesktopShell(
             }
             else -> false
         }
+
+    onRegisterShortcut { shortcut ->
+        val editor = tabManager.activeTab?.editorState
+        when (shortcut) {
+            DesktopShortcut.NEW_TAB -> triggerNewTab()
+            DesktopShortcut.OPEN -> triggerOpen()
+            DesktopShortcut.SAVE -> triggerSave()
+            DesktopShortcut.SAVE_AS -> triggerSave(saveAs = true)
+            DesktopShortcut.CLOSE_TAB -> tabManager.activeTab?.let { closeTab(it.id) } ?: return@onRegisterShortcut false
+            DesktopShortcut.REOPEN_CLOSED_TAB -> openFile(closedFiles.removeLastOrNull() ?: return@onRegisterShortcut false)
+            DesktopShortcut.NEXT_TAB -> return@onRegisterShortcut stepTab(1)
+            DesktopShortcut.PREV_TAB -> return@onRegisterShortcut stepTab(-1)
+            DesktopShortcut.FIND -> {
+                showQuickOpen = false
+                showFindBar = true
+            }
+            DesktopShortcut.QUICK_OPEN -> {
+                showQuickOpen = !showQuickOpen
+                if (showQuickOpen) quickOpenQuery = ""
+            }
+            DesktopShortcut.PREFERENCES -> showPreferencesModal = true
+            DesktopShortcut.TOGGLE_SOURCE -> editor?.toggleSourceMode() ?: return@onRegisterShortcut false
+            DesktopShortcut.INSERT_TABLE -> triggerInsertTable()
+            DesktopShortcut.RICH_PASTE -> triggerRichPaste()
+            DesktopShortcut.TOGGLE_SIDEBAR -> sidebarOpen = !sidebarOpen
+            DesktopShortcut.SIDEBAR_OUTLINE -> toggleSidebarTab(SidebarTab.OUTLINE)
+            DesktopShortcut.SIDEBAR_FILES -> toggleSidebarTab(SidebarTab.FILES)
+            DesktopShortcut.FOCUS_MODE -> editor?.toggleFocusMode() ?: return@onRegisterShortcut false
+            DesktopShortcut.TYPEWRITER_MODE -> editor?.toggleTypewriterMode() ?: return@onRegisterShortcut false
+            // Zoom = tamanho da fonte do editor; `normalized()` limita a 12..24 sp e persiste como no modal.
+            DesktopShortcut.ZOOM_IN -> setFontSize(prefs.fontSizeSp + 1f)
+            DesktopShortcut.ZOOM_OUT -> setFontSize(prefs.fontSizeSp - 1f)
+            DesktopShortcut.ZOOM_RESET -> setFontSize(EditorPrefs().fontSizeSp)
+            DesktopShortcut.ESCAPE -> return@onRegisterShortcut dismissTopmost()
+            DesktopShortcut.FULLSCREEN -> return@onRegisterShortcut false // tratado na janela
+        }
+        true
     }
 
     DisposableEffect(rootDir) {
@@ -763,13 +860,7 @@ private fun DesktopShell(
                     themePreset = themePreset,
                     findOpen = showFindBar,
                     onToggleSidebar = { sidebarOpen = !sidebarOpen },
-                    onOpenFile = {
-                        onLaunch {
-                            val chosen = pickMarkdownFile(ownerWindow, FileDialog.LOAD, rootDir, s)
-                                ?: return@onLaunch
-                            openFile(chosen)
-                        }
-                    },
+                    onOpenFile = ::triggerOpen,
                     onImportFile = {
                         onLaunch {
                             val chosen = pickImportFile(ownerWindow, rootDir, s.importAction)
@@ -789,12 +880,8 @@ private fun DesktopShell(
                             }
                         }
                     },
-                    onNewTab = {
-                        val newTab = tabManager.newEmptyTab(s.untitled)
-                        newTab.editorState.applyPreferences(prefs)
-                        showNotice(null)
-                    },
-                    onSave = ::triggerSave,
+                    onNewTab = ::triggerNewTab,
+                    onSave = { triggerSave() },
                     onToggleFind = { showFindBar = !showFindBar },
                     onInsertTable = ::triggerInsertTable,
                     onRichPaste = ::triggerRichPaste,
@@ -904,23 +991,7 @@ private fun DesktopShell(
                     tabs = tabManager.tabs,
                     activeTabId = activeTab?.id,
                     onSelect = { tabManager.select(it) },
-                    onClose = { id ->
-                        val closingDraftId = tabManager.tabs.firstOrNull { it.id == id }?.draftId
-                        val closed = tabManager.close(id, defaultEmptyTitle = s.untitled)
-                        if (closed) {
-                            listStates.remove(id)
-                            if (closingDraftId != null) {
-                                onLaunch {
-                                    withContext(Dispatchers.IO) {
-                                        configStore.drafts.deleteDraft(closingDraftId)
-                                    }
-                                }
-                            }
-                            onLaunch { withContext(Dispatchers.IO) { onPersistSession() } }
-                        } else {
-                            showNotice(s.saveError, isError = true)
-                        }
-                    },
+                    onClose = ::closeTab,
                 )
                 HorizontalDivider(color = MdTokens.tableBorder)
 
@@ -946,14 +1017,7 @@ private fun DesktopShell(
                 DesktopFooterBar(
                     outlineOpen = sidebarOpen && sidebarTab == SidebarTab.OUTLINE,
                     activeTab = activeTab,
-                    onToggleOutline = {
-                        if (sidebarOpen && sidebarTab == SidebarTab.OUTLINE) {
-                            sidebarOpen = false
-                        } else {
-                            sidebarTab = SidebarTab.OUTLINE
-                            sidebarOpen = true
-                        }
-                    },
+                    onToggleOutline = { toggleSidebarTab(SidebarTab.OUTLINE) },
                     onToggleSource = { activeTab?.editorState?.toggleSourceMode() },
                     onToggleFocus = { activeTab?.editorState?.toggleFocusMode() },
                     onToggleTypewriter = { activeTab?.editorState?.toggleTypewriterMode() },
