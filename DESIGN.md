@@ -307,3 +307,59 @@ Extraído de `C:\Program Files\Typora\resources` (`window.html`, `style/window.c
 | `Recuperar Rascunhos Não Salvos` | `Recover Unsaved Drafts` | `Panel.json` |
 
 - **Importação (`Import...`) & Recuperação (`Recover Unsaved Drafts`):** `#m-import-local` (`window.html` / `megamenu.css`) oferece importação de HTML/DOCX/EPUB (entre outros formatos como `rst`/`org`) convertidos em Markdown local; a persistência combina escrita atômica (`.<dir>/.~<basename>` + `fsync`) com rascunhos recuperáveis (`draftsRecover/` / `Recover Unsaved Drafts`) para notas sem arquivo salvo.
+
+### 7. Rodada de 2026-12-02 — atalhos, títulos e limpar formatação
+
+Fontes: tabela oficial https://support.typora.io/Shortcut-Keys/ (Windows/Linux,
+atualizada em 31/10/2026), `locales/Base.lproj/Menu.json` (295 ações de menu) e
+`appsrc/window/frame.js` (legível; o menu principal vive no `app.asar`, que é
+cifrado, por isso a tabela oficial é a fonte dos atalhos).
+
+**Atalhos Windows/Linux que o JotMD ainda não trata** (hoje o editor só conhece
+`Ctrl+B/I/U/K/T/Z/Y/Shift+Z//`, `Tab`, `Enter`, `Backspace`, `Delete`, `↑/↓`;
+o desktop `Ctrl+F/P/S/T/Shift+V`):
+
+| Grupo | Ação → atalho |
+|---|---|
+| Parágrafo | Título 1–6 `Ctrl+1..6`, Parágrafo `Ctrl+0`, Aumentar nível `Ctrl+=`, Diminuir nível `Ctrl+-`, Cerca de código `Ctrl+Shift+K`, Bloco de math `Ctrl+Shift+M`, Citação `Ctrl+Shift+Q`, Lista ordenada `Ctrl+Shift+[`, Lista `Ctrl+Shift+]`, Indentar `Ctrl+[`, Desindentar `Ctrl+]` |
+| Formato | Código ``Ctrl+Shift+` ``, Riscado `Alt+Shift+5`, Imagem `Ctrl+Shift+I`, Limpar formatação `Ctrl+\` |
+| Edição | Selecionar linha `Ctrl+L`, Selecionar escopo de estilo `Ctrl+E`, Selecionar palavra `Ctrl+D`, Apagar palavra `Ctrl+Shift+D`, Topo `Ctrl+Home`, Fim `Ctrl+End`, Ir à seleção `Ctrl+J`, Substituir `Ctrl+H`, Copiar como Markdown `Ctrl+Shift+C`, Colar texto puro `Ctrl+Shift+V` |
+| Arquivo | Novo `Ctrl+N`, Abrir `Ctrl+O`, Reabrir fechado `Ctrl+Shift+T`, Salvar como `Ctrl+Shift+S`, Preferências `Ctrl+,`, Fechar `Ctrl+W` |
+| Exibir | Sidebar `Ctrl+Shift+L`, Índices `Ctrl+Shift+1`, Árvore `Ctrl+Shift+3`, Foco `F8`, Máquina de escrever `F9`, Tela cheia `F11`, Zoom `Ctrl+Shift+=`/`Ctrl+Shift+-`/`Ctrl+Shift+0`, Trocar documento `Ctrl+Tab` |
+
+**Nível de título (`Stylize.changeHeadingLevel`)** — só age em parágrafo ou título:
+
+| Bloco | `Ctrl+=` (aumentar) | `Ctrl+-` (diminuir) |
+|---|---|---|
+| Parágrafo | vira H6 | nada |
+| Hn (2–6) | H(n−1) | H(n+1); H6 vira parágrafo |
+| H1 | continua H1 | H2 |
+
+**`Ctrl+1..6` / `Ctrl+0` (`Stylize.changeBlock`)**:
+- Pedir o mesmo nível de um título já naquele nível **alterna para parágrafo**.
+- Parágrafo de várias linhas: só a **linha do cursor** vira título; o texto
+  antes e depois dela viram parágrafos separados.
+- Título setext (`===`/`---`) continua setext nos níveis 1–2 (troca `=`↔`-`);
+  nos outros níveis os `#` são trocados (`#+` → `#`×n, inclusive os de fechamento).
+- Título → parágrafo remove `^#+\s*`.
+- Dentro de lista, item, citação ou tabela: **não faz nada**. Em bloco de math,
+  HTML ou tabela: insere um parágrafo em vez de converter.
+
+**Limpar formatação `Ctrl+\` (`Stylize.clearStyle`)**: remove os marcadores
+inline (`.md-meta`) e as partes ocultas como a URL de link (`.md-content`) de
+**todos os blocos tocados pela seleção, inteiros** — não só do trecho
+selecionado. Com o cursor sem seleção, limpa o bloco do cursor. Marcadores
+inline conhecidos (`SyntaxMap`): `**`, `*`, `` ` ``, `~~`, `<u></u>`, `[^ ]`,
+`[]()`, `![]()`, `==`, `^`, `~`, `$`, `<!-- -->`.
+
+**Sintaxe estendida (aba Markdown das Preferências):** `enable_inline_math`,
+`enable_subscript` (`H~2~O`), `enable_superscript` (`X^2^`) e
+`enable_highlight` (`==x==`) são opções separadas. Emoji `:smile:` é sempre
+ativo; o Typora traz um mapa próprio (`appsrc/editor/EmojiSearchMap.js`), que o
+JotMD não pode copiar: se implementar, usar fonte livre (ex.: gemoji, MIT).
+
+**Outras ações de menu sem equivalente no JotMD:** Inserir parágrafo
+antes/depois, Copiar como HTML/texto puro, Apagar linha/bloco, Destacar título
+atual no Índice (`Highlight Current Header`), Índice recolhível
+(`Collapsible Outline`), Abrir recente / Reabrir fechado, Final de linha
+LF/CRLF, Inserir newline final ao salvar.
