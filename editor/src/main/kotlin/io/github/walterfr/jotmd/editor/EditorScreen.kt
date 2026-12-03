@@ -46,8 +46,10 @@ fun EditorScreen(
     var viewportHeightPx by remember { mutableStateOf(0) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val onTapEmptyCanvas by rememberUpdatedState {
-        state.focusOrCreateBlock()
-        keyboardController?.show()
+        if (!state.isReadMode) {
+            state.focusOrCreateBlock()
+            keyboardController?.show()
+        }
     }
 
     LaunchedEffect(state, state.doc.blocks.isEmpty(), autoFocusIfEmpty) {
@@ -107,6 +109,6 @@ fun EditorScreen(
                 }
             }
         }
-        EditorToolbar(state)
+        if (!state.isReadMode) EditorToolbar(state)
     }
 }

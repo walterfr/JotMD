@@ -70,6 +70,9 @@ fun BlockEditor(
     } else {
         modifier
     }
+    // Modo leitura: tocar não foca (sem `clickable`) e os controles de edição de tabela somem.
+    val editable = !state.isReadMode
+    val tapToFocus = if (editable) Modifier.clickable { state.focus(block) } else Modifier
     val activeSearchRange = state.activeSearchMatch
         ?.takeIf { it.blockId == block.id }
         ?.rangeInBlock
@@ -102,7 +105,7 @@ fun BlockEditor(
             ) {
                 buildSourceHighlight(block.source, state, activeSearchRange)
             }
-            Row(itemModifier.fillMaxWidth().clickable { state.focus(block) }) {
+            Row(itemModifier.fillMaxWidth().then(tapToFocus)) {
                 SourceGutter(formatSourceGutter(totalLines, activeLine1Based = null))
                 Spacer(Modifier.width(8.dp))
                 BasicText(
@@ -115,24 +118,26 @@ fun BlockEditor(
         else -> {
             BlockRenderer(
                 block = block,
-                modifier = itemModifier.fillMaxWidth().clickable { state.focus(block) },
+                modifier = itemModifier.fillMaxWidth().then(tapToFocus),
                 onToggleTask = { state.toggleTask(block.id, it) },
                 outline = outline,
                 onSelectHeading = { state.focusBlockIndex(it) },
-                onTableAddRow = { state.tableAddRow(block.id) },
-                onTableRemoveRow = { state.tableRemoveRow(block.id) },
-                onTableAddColumn = { state.tableAddColumn(block.id) },
-                onTableRemoveColumn = { state.tableRemoveColumn(block.id) },
-                onTableCycleAlign = { col -> state.tableCycleAlignment(block.id, col) },
+                onTableAddRow = if (editable) ({ state.tableAddRow(block.id) }) else null,
+                onTableRemoveRow = if (editable) ({ state.tableRemoveRow(block.id) }) else null,
+                onTableAddColumn = if (editable) ({ state.tableAddColumn(block.id) }) else null,
+                onTableRemoveColumn = if (editable) ({ state.tableRemoveColumn(block.id) }) else null,
+                onTableCycleAlign = if (editable) ({ col -> state.tableCycleAlignment(block.id, col) }) else null,
                 refs = refs,
                 searchQuery = state.searchHighlightQuery,
                 searchCaseSensitive = state.searchHighlightCaseSensitive,
                 searchWholeWord = state.searchHighlightWholeWord,
                 searchRegex = state.searchHighlightRegex,
                 activeSearchRange = activeSearchRange,
-                onTableMoveRow = { delta -> state.tableMoveRow(block.id, delta) },
-                onTableMoveColumn = { delta ->
-                    state.tableMoveColumn(block.id, if (delta < 0) 1 else 0, delta)
+                onTableMoveRow = if (editable) ({ delta -> state.tableMoveRow(block.id, delta) }) else null,
+                onTableMoveColumn = if (editable) {
+                    { delta -> state.tableMoveColumn(block.id, if (delta < 0) 1 else 0, delta) }
+                } else {
+                    null
                 },
             )
         }

@@ -1173,4 +1173,55 @@ class EditorStateTest {
         assertEquals("- ~~Texto~~\n", s.text())
         assertEquals(BlockType.UNORDERED_LIST, s.doc.blocks[0].type)
     }
+
+    @Test
+    fun `modo leitura limpa o foco e barra focus, focusOrCreateBlock e focusBlockIndex`() {
+        val original = "# T\n\n- [ ] a\n\nfim\n"
+        val s = EditorState(original)
+        s.focus(s.doc.blocks[0])
+        s.toggleReadMode()
+        assertTrue(s.isReadMode)
+        assertNull(s.focusedId)
+
+        val focusNonce = s.focusRequestNonce
+        s.focus(s.doc.blocks[2])
+        s.focusOrCreateBlock()
+        assertNull(s.focusedId)
+        assertEquals(focusNonce, s.focusRequestNonce)
+
+        val scrollNonce = s.scrollRequestNonce
+        s.focusBlockIndex(2)
+        assertNull(s.focusedId)
+        assertEquals(scrollNonce + 1, s.scrollRequestNonce)
+        assertEquals(2, s.scrollRequestBlockIndex)
+
+        s.toggleTask(s.doc.blocks[1].id, 0)
+        assertEquals("# T\n\n- [x] a\n\nfim\n", s.text())
+        s.undo()
+        assertEquals(original, s.text())
+        assertNull(s.focusedId)
+    }
+
+    @Test
+    fun `sair do modo leitura não foca nada e libera focus de novo`() {
+        val original = "um\n\ndois\n"
+        val s = EditorState(original)
+        s.toggleReadMode()
+        s.toggleReadMode()
+        assertFalse(s.isReadMode)
+        assertNull(s.focusedId)
+        assertEquals(original, s.text())
+
+        s.focus(s.doc.blocks[1])
+        assertEquals(s.doc.blocks[1].id, s.focusedId)
+    }
+
+    @Test
+    fun `focusOrCreateBlock em documento vazio não cria bloco no modo leitura`() {
+        val s = EditorState("")
+        s.toggleReadMode()
+        s.focusOrCreateBlock()
+        assertTrue(s.doc.blocks.isEmpty())
+        assertEquals("", s.text())
+    }
 }

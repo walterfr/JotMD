@@ -109,8 +109,14 @@ class EditorState(initialText: String = "") {
 
     var doc: DocState by mutableStateOf(parse(initialText, ids))
         private set
-    var focusedId: BlockId? by mutableStateOf(null)
-        private set
+    private var focusedIdState: BlockId? by mutableStateOf(null)
+
+    /** Bloco em edição. Em [isReadMode] fica sempre `null`: ponto único que barra foco vindo de qualquer caminho. */
+    var focusedId: BlockId?
+        get() = focusedIdState
+        private set(value) {
+            focusedIdState = if (isReadMode) null else value
+        }
     var editValue: TextFieldValue by mutableStateOf(TextFieldValue(""))
         private set
 
@@ -169,6 +175,7 @@ class EditorState(initialText: String = "") {
     }
 
     fun focus(block: Block) {
+        if (isReadMode) return
         if (focusedId == block.id) {
             focusRequestNonce++
             return
@@ -184,6 +191,7 @@ class EditorState(initialText: String = "") {
      * estiver sem blocos) e incrementa [focusRequestNonce] para solicitar IME.
      */
     fun focusOrCreateBlock() {
+        if (isReadMode) return
         val currentId = focusedId
         if (currentId != null && doc.blocks.any { it.id == currentId }) {
             focusRequestNonce++
@@ -763,7 +771,10 @@ class EditorState(initialText: String = "") {
         editValue = TextFieldValue(block.source, TextRange(start, end))
     }
 
-    /** Foca o bloco [blockIndex] no início e solicita rolagem na viewport (Outline / `[TOC]`). */
+    /**
+     * Foca o bloco [blockIndex] no início e solicita rolagem na viewport (Outline / `[TOC]`).
+     * Em [isReadMode] só rola (o setter de [focusedId] barra o foco).
+     */
     fun focusBlockIndex(blockIndex: Int) {
         val block = doc.blocks.getOrNull(blockIndex) ?: return
         focusedId = block.id
