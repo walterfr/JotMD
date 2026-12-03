@@ -105,6 +105,8 @@ import io.github.walterfr.jotmd.core.outlineOf
 import io.github.walterfr.jotmd.core.selectionStatsOf
 import io.github.walterfr.jotmd.core.suggestedMarkdownTitle
 import io.github.walterfr.jotmd.editor.AppLanguage
+import io.github.walterfr.jotmd.editor.BodyFont
+import io.github.walterfr.jotmd.editor.PrefsPreview
 import io.github.walterfr.jotmd.editor.DarkMdPalette
 import io.github.walterfr.jotmd.editor.EditorPrefs
 import io.github.walterfr.jotmd.editor.FOOTNOTE_URI
@@ -122,6 +124,7 @@ import io.github.walterfr.jotmd.editor.WhiteyMdPalette
 import io.github.walterfr.jotmd.editor.stringsFor
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -954,6 +957,13 @@ private fun EditorHostScreen(
         scope.launch { drawerState.open() }
     }
 
+    // Modo leitura é por aba (estado do EditorState); ao entrar, recolhe o teclado.
+    fun toggleReadMode() {
+        val editor = tabManager.activeTab.editorState
+        editor.toggleReadMode()
+        if (editor.isReadMode) keyboardController?.hide()
+    }
+
     // Atalhos de arquivo/exibição do Typora (DESIGN.md §7) para teclado físico.
     // Devolve true só quando uma ação rodou; o resto segue para o editor.
     fun runShortcut(shortcut: AppShortcut): Boolean {
@@ -991,6 +1001,7 @@ private fun EditorHostScreen(
             AppShortcut.SIDEBAR_FILES -> openDrawerOn(DrawerTab.FILES)
             AppShortcut.FOCUS_MODE -> tab.editorState.toggleFocusMode()
             AppShortcut.TYPEWRITER_MODE -> tab.editorState.toggleTypewriterMode()
+            AppShortcut.READ_MODE -> toggleReadMode()
             // Zoom = tamanho da fonte do editor; normalized() limita a 12..24 sp.
             AppShortcut.ZOOM_IN -> onUpdatePrefs(prefsState.copy(fontSizeSp = prefsState.fontSizeSp + 1f))
             AppShortcut.ZOOM_OUT -> onUpdatePrefs(prefsState.copy(fontSizeSp = prefsState.fontSizeSp - 1f))
@@ -1320,6 +1331,11 @@ private fun EditorHostScreen(
                             label = s.focus,
                             active = activeTab.editorState.isFocusMode,
                             onClick = { activeTab.editorState.toggleFocusMode() },
+                        )
+                        ModeToggleChip(
+                            label = if (activeTab.editorState.isReadMode) s.editMode else s.readMode,
+                            active = activeTab.editorState.isReadMode,
+                            onClick = { toggleReadMode() },
                         )
                         ModeToggleChip(
                             label = s.smartPaste,
@@ -1912,6 +1928,42 @@ private fun PreferencesDialog(
                         }
                     }
                 }
+                Text(s.bodyFont, style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (font in BodyFont.entries) {
+                        val selected = font == prefsState.bodyFont
+                        val (label, family) = when (font) {
+                            BodyFont.THEME -> s.fontTheme to null
+                            BodyFont.SANS -> s.fontSans to FontFamily.SansSerif
+                            BodyFont.SERIF -> s.fontSerif to FontFamily.Serif
+                            BodyFont.MONO -> s.fontMono to FontFamily.Monospace
+                        }
+                        Surface(
+                            onClick = { onUpdatePrefs(prefsState.copy(bodyFont = font)) },
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) {
+                                    MdTokens.activeItemBorder
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                            ),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = family,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
                 StepperPrefRow(
                     label = s.fontSize,
                     valueText = "${prefsState.fontSizeSp.toInt()} sp",
@@ -1940,6 +1992,19 @@ private fun PreferencesDialog(
                         )
                     },
                 )
+                // Prévia ao vivo: tema, fonte e tamanho já valem via onUpdatePrefs.
+                Text(s.preview, style = MaterialTheme.typography.bodyMedium)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MdTokens.background,
+                    modifier = Modifier.fillMaxWidth().border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                        RoundedCornerShape(8.dp),
+                    ),
+                ) {
+                    PrefsPreview(Modifier.padding(12.dp))
+                }
 
                 HorizontalDivider()
                 Text(

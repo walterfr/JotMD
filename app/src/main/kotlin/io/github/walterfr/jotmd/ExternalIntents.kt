@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import androidx.core.content.IntentCompat
 import io.github.walterfr.jotmd.editor.AppLanguage
+import io.github.walterfr.jotmd.editor.BodyFont
 import io.github.walterfr.jotmd.editor.EditorPrefs
 import io.github.walterfr.jotmd.editor.MdThemePreset
 
@@ -19,6 +20,7 @@ private const val PREF_AUTO_PAIR = "auto_pair"
 private const val PREF_INDENT_SIZE = "indent_size"
 private const val PREF_LANGUAGE = "language"
 private const val PREF_RESTORE_SESSION = "restore_session"
+private const val PREF_BODY_FONT = "body_font"
 private const val PREF_OPEN_TABS = "open_tab_uris"
 private const val PREF_ACTIVE_TAB_KEY = "active_tab_key"
 
@@ -157,6 +159,7 @@ fun loadAndroidPrefs(prefs: SharedPreferences): EditorPrefs {
         indentSize = indentSize,
         language = AppLanguage.fromId(languageId),
         restoreSession = restoreSession,
+        bodyFont = BodyFont.fromId(runCatching { prefs.getString(PREF_BODY_FONT, null) }.getOrNull()),
     ).normalized()
 }
 
@@ -172,6 +175,7 @@ fun saveAndroidPrefs(prefs: SharedPreferences, value: EditorPrefs) {
         .putInt(PREF_INDENT_SIZE, normalized.indentSize)
         .putString(PREF_LANGUAGE, normalized.language.id)
         .putBoolean(PREF_RESTORE_SESSION, normalized.restoreSession)
+        .putString(PREF_BODY_FONT, normalized.bodyFont.id)
         .apply()
 }
 

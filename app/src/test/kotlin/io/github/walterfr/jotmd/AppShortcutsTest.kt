@@ -30,6 +30,8 @@ class AppShortcutsTest {
         assertEquals(AppShortcut.ZOOM_IN, ctrlShift(Key.Plus))
         assertEquals(AppShortcut.ZOOM_OUT, ctrlShift(Key.Minus))
         assertEquals(AppShortcut.ZOOM_RESET, ctrlShift(Key.Zero))
+        assertEquals(AppShortcut.READ_MODE, ctrlShift(Key.E))
+        assertNull(ctrl(Key.E), "Ctrl+E fica livre para o editor")
         assertEquals(AppShortcut.FOCUS_MODE, appShortcutFor(Key.F8, ctrl = false, shift = false, alt = false))
         assertEquals(AppShortcut.TYPEWRITER_MODE, appShortcutFor(Key.F9, ctrl = false, shift = false, alt = false))
     }

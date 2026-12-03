@@ -10,7 +10,7 @@ enum class AppShortcut {
     NEW_TAB, OPEN, SAVE, SAVE_AS, CLOSE_TAB, REOPEN_CLOSED_TAB, NEXT_TAB, PREV_TAB,
     FIND, REPLACE, PREFERENCES,
     TOGGLE_SIDEBAR, SIDEBAR_OUTLINE, SIDEBAR_FILES,
-    FOCUS_MODE, TYPEWRITER_MODE,
+    FOCUS_MODE, TYPEWRITER_MODE, READ_MODE,
     ZOOM_IN, ZOOM_OUT, ZOOM_RESET,
 }
 
@@ -33,6 +33,8 @@ fun appShortcutFor(key: Key, ctrl: Boolean, shift: Boolean, alt: Boolean): AppSh
             Key.L -> AppShortcut.TOGGLE_SIDEBAR
             Key.One -> AppShortcut.SIDEBAR_OUTLINE
             Key.Three -> AppShortcut.SIDEBAR_FILES
+            // Modo leitura: sem equivalente no Typora; Ctrl+Shift+E não colide com nada.
+            Key.E -> AppShortcut.READ_MODE
             // Ctrl+Shift+= chega como Equals (com Shift) ou Plus, conforme o layout.
             Key.Equals, Key.Plus, Key.NumPadAdd -> AppShortcut.ZOOM_IN
             Key.Minus, Key.NumPadSubtract -> AppShortcut.ZOOM_OUT
