@@ -198,11 +198,27 @@ No `main`, ainda sem versão (2026-12-02):
   (`TB361FU`, Android 16, `adb shell input keycombination`): `Ctrl+2` alterna H2↔parágrafo,
   `Ctrl+=`/`Ctrl+-`, `Ctrl+\`, `Ctrl+Shift+]`, `Ctrl+L` (sem o marcador de bloco) e `Alt+Shift+5`.
 
+- **2ª rodada de atalhos:** `ops/FenceOps.kt` (`Ctrl+Shift+K`/`M`: cerca/math dividindo o
+  parágrafo, repetir desfaz, tipo oposto troca), `Ctrl+Home`/`End`/`J` (via `scrollRequest`),
+  `Ctrl+Shift+D`; app Android (`AppShortcuts.kt`) e desktop (`desktopShortcutFor`):
+  `Ctrl+N/O/S/Shift+S/W/Shift+T/Tab/F/H/,`, `Ctrl+Shift+L/1/3`, `F8`/`F9` (`F11` só desktop),
+  zoom `Ctrl+Shift+=/-/0`. Android também trata em `Activity.dispatchKeyEvent` (sem bloco
+  focado a tecla não passa pelos modificadores do Compose). Verificado no tablet.
+- **Ideias do Markdown Mono (APK de referência, só comportamento):** modo leitura
+  (`EditorState.isReadMode`/`toggleReadMode`, `Ctrl+Shift+E`, chip "Ler/Editar"/botão no
+  rodapé; guarda única no setter de `focusedId`), fonte do texto (`BodyFont`
+  THEME/SANS/SERIF/MONO em `EditorPrefs`, `MdTokens.bodyFontFamily` aplicado em `bodyStyle`;
+  famílias do sistema, nada empacotado) e prévia nas Preferências (`PrefsPreview`).
+- **itch.io:** job `itch` no `release.yml` faz `butler push` para `walterfr/jotmd`
+  (canais `android`, `windows`, `windows-installer`) quando o secret `BUTLER_API_KEY` existe;
+  texto e configuração da página em `docs/itch-page.md`.
+
 Pendente:
 
-- Atalhos restantes do §7: `Ctrl+Shift+K`/`Ctrl+Shift+M` (cerca/math), `Ctrl+Home`/`Ctrl+End`
-  (precisa rolar o `LazyColumn`), `Ctrl+E`, `Ctrl+Shift+D`, `Ctrl+J`, `Ctrl+H`,
-  `Ctrl+Shift+C`, arquivo/exibição (`Ctrl+N/O/W`, `Ctrl+Shift+T`, `F8`/`F9`/`F11`, `Ctrl+Tab`, zoom).
+- Atalhos do §7 ainda ausentes: `Ctrl+E` (escopo de estilo), `Ctrl+Shift+C` (copiar como
+  Markdown), `Ctrl+Shift+N` (nova janela no desktop). Desktop sem teste manual dos atalhos
+  (`Ctrl+Tab` pode ser engolido pelo AWT; conferir `=`/`,` em ABNT2).
+- Criar a página `walterfr.itch.io/jotmd` (gratuita + doação) e o secret `BUTLER_API_KEY`.
 - Acompanhar aprovação/merge do MR `!59583` no `fdroiddata` (`fdroid/io.github.walterfr.jotmd.yml` → `metadata/io.github.walterfr.jotmd.yml`).
 
 ## Armadilhas já pagas (não repetir)

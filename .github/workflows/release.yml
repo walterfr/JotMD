@@ -172,3 +172,34 @@ jobs:
         with:
           generate_release_notes: true
           files: dist/*
+
+  itch:
+    name: Publicar no itch.io (walterfr/jotmd)
+    needs: [android, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+      ITCH_TARGET: walterfr/jotmd
+    steps:
+      - name: Baixar artefatos
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Enviar com butler (pula sem o secret BUTLER_API_KEY)
+        shell: bash
+        run: |
+          if [[ -z "$BUTLER_API_KEY" ]]; then
+            echo "Secret BUTLER_API_KEY ausente; envio ao itch.io pulado."
+            exit 0
+          fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          curl -sSfL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler && chmod +x butler/butler
+          ./butler/butler -V
+          # Um canal por plataforma: o app do itch instala/atualiza cada um separadamente.
+          ./butler/butler push "dist/jotmd-android-$VERSION.apk" "$ITCH_TARGET:android" --userversion "$VERSION"
+          ./butler/butler push "dist/jotmd-windows-$VERSION-portable.zip" "$ITCH_TARGET:windows" --userversion "$VERSION"
+          ./butler/butler push "dist/jotmd-windows-$VERSION.msi" "$ITCH_TARGET:windows-installer" --userversion "$VERSION"
