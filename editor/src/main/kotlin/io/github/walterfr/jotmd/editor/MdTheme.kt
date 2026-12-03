@@ -230,9 +230,13 @@ object MdTokens {
     var base by mutableStateOf(16.sp)
     var bodyLineHeight by mutableStateOf(25.6.sp) // 1.6
 
+    /** Fonte do texto escolhida nas Preferências (ver [BodyFont]). */
+    var bodyFont by mutableStateOf(BodyFont.THEME)
+
     fun applyPreferences(prefs: EditorPrefs) {
         val p = prefs.normalized()
         themePreset = p.themePreset
+        bodyFont = p.bodyFont
         base = p.fontSizeSp.sp
         bodyLineHeight = (p.fontSizeSp * 1.6f).sp
         maxColumnWidth = p.maxColumnWidthDp.dp

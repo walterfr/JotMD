@@ -80,6 +80,15 @@ class EditorState(initialText: String = "") {
         private set
     var isTypewriterMode: Boolean by mutableStateOf(false)
         private set
+
+    /** Modo leitura: tocar não foca nem abre teclado; links e checkboxes seguem funcionando. */
+    var isReadMode: Boolean by mutableStateOf(false)
+        private set
+
+    fun toggleReadMode() {
+        isReadMode = !isReadMode
+        if (isReadMode) focusedId = null
+    }
     var scrollRequestNonce: Int by mutableStateOf(0)
         private set
     var scrollRequestBlockIndex: Int? = null

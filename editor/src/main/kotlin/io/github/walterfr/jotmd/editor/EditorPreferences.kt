@@ -18,6 +18,22 @@ enum class AppLanguage(val id: String) {
 }
 
 /**
+ * Fonte do texto corrido. [THEME] usa a do tema; as outras são famílias genéricas do
+ * sistema (nada empacotado no APK).
+ */
+enum class BodyFont(val id: String) {
+    THEME("theme"),
+    SANS("sans"),
+    SERIF("serif"),
+    MONO("mono"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): BodyFont = entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: THEME
+    }
+}
+
+/**
  * Preferências persistentes do editor (compartilhadas entre Android e Desktop).
  */
 data class EditorPrefs(
@@ -28,6 +44,7 @@ data class EditorPrefs(
     val indentSize: Int = 2,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val restoreSession: Boolean = true,
+    val bodyFont: BodyFont = BodyFont.THEME,
 ) {
     /**
      * Garante valores dentro das faixas suportadas pelo editor:
@@ -52,6 +69,7 @@ data class EditorPrefs(
         KEY_INDENT_SIZE to indentSize.toString(),
         KEY_LANGUAGE to language.id,
         KEY_RESTORE_SESSION to restoreSession.toString(),
+        KEY_BODY_FONT to bodyFont.id,
     )
 
     companion object {
@@ -62,6 +80,7 @@ data class EditorPrefs(
         private const val KEY_INDENT_SIZE = "indentSize"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_RESTORE_SESSION = "restoreSession"
+        private const val KEY_BODY_FONT = "bodyFont"
 
         fun fromMap(map: Map<String, String>): EditorPrefs {
             val defaults = EditorPrefs()
@@ -89,6 +108,7 @@ data class EditorPrefs(
                 indentSize = indent,
                 language = lang,
                 restoreSession = restore,
+                bodyFont = BodyFont.fromId(map[KEY_BODY_FONT]),
             ).normalized()
         }
     }

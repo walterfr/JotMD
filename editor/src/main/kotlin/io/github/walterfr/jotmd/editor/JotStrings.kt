@@ -101,6 +101,17 @@ data class JotStrings(
     val copyPix: String,
     val pixCopied: String,
     val sourceCode: String,
+    /** Alterna para leitura (sem editar ao tocar) / volta a editar. */
+    val readMode: String,
+    val editMode: String,
+    /** Fonte do texto nas Preferências. */
+    val bodyFont: String,
+    val fontTheme: String,
+    val fontSans: String,
+    val fontSerif: String,
+    val fontMono: String,
+    /** Rótulo da prévia nas Preferências. */
+    val preview: String,
     private val replacedSuffix: String,
     private val renameFailedPrefix: String,
 ) {
@@ -212,6 +223,14 @@ val PtBrStrings = JotStrings(
     copyPix = "Copiar Pix",
     pixCopied = "Pix copiado!",
     sourceCode = "Código-fonte (GitHub)",
+    readMode = "Ler",
+    editMode = "Editar",
+    bodyFont = "Fonte do texto",
+    fontTheme = "Do tema",
+    fontSans = "Sem serifa",
+    fontSerif = "Serifada",
+    fontMono = "Monoespaçada",
+    preview = "Prévia",
     replacedSuffix = "substituído(s)",
     renameFailedPrefix = "Não foi possível renomear",
 )
@@ -310,6 +329,14 @@ val EnStrings = JotStrings(
     copyPix = "Copy Pix",
     pixCopied = "Pix copied!",
     sourceCode = "Source code (GitHub)",
+    readMode = "Read",
+    editMode = "Edit",
+    bodyFont = "Text font",
+    fontTheme = "Theme default",
+    fontSans = "Sans-serif",
+    fontSerif = "Serif",
+    fontMono = "Monospace",
+    preview = "Preview",
     replacedSuffix = "replaced",
     renameFailedPrefix = "Could not rename",
 )
