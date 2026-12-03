@@ -74,6 +74,7 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -92,6 +93,7 @@ import io.github.walterfr.jotmd.core.outlineOf
 import io.github.walterfr.jotmd.core.selectionStatsOf
 import io.github.walterfr.jotmd.core.writeTextAtomic
 import io.github.walterfr.jotmd.editor.AppLanguage
+import io.github.walterfr.jotmd.editor.BodyFont
 import io.github.walterfr.jotmd.editor.DarkMdPalette
 import io.github.walterfr.jotmd.editor.EditorPrefs
 import io.github.walterfr.jotmd.editor.EditorScreen
@@ -106,6 +108,7 @@ import io.github.walterfr.jotmd.editor.MdThemePreset
 import io.github.walterfr.jotmd.editor.MdTokens
 import io.github.walterfr.jotmd.editor.NewsprintMdPalette
 import io.github.walterfr.jotmd.editor.PixyllMdPalette
+import io.github.walterfr.jotmd.editor.PrefsPreview
 import io.github.walterfr.jotmd.editor.TAG_URI
 import io.github.walterfr.jotmd.editor.WIKI_URI
 import io.github.walterfr.jotmd.editor.WhiteyMdPalette
@@ -318,7 +321,7 @@ internal enum class DesktopShortcut {
     NEW_TAB, OPEN, SAVE, SAVE_AS, CLOSE_TAB, REOPEN_CLOSED_TAB, NEXT_TAB, PREV_TAB,
     FIND, QUICK_OPEN, PREFERENCES, TOGGLE_SOURCE, INSERT_TABLE, RICH_PASTE,
     TOGGLE_SIDEBAR, SIDEBAR_OUTLINE, SIDEBAR_FILES, FOCUS_MODE, TYPEWRITER_MODE, FULLSCREEN,
-    ZOOM_IN, ZOOM_OUT, ZOOM_RESET, ESCAPE,
+    ZOOM_IN, ZOOM_OUT, ZOOM_RESET, ESCAPE, READ_MODE,
 }
 
 /**
@@ -349,6 +352,7 @@ internal fun desktopShortcutFor(key: Key, ctrl: Boolean, shift: Boolean, alt: Bo
             Key.Equals, Key.Plus, Key.NumPadAdd -> return DesktopShortcut.ZOOM_IN
             Key.Minus, Key.NumPadSubtract -> return DesktopShortcut.ZOOM_OUT
             Key.Zero -> return DesktopShortcut.ZOOM_RESET
+            Key.E -> return DesktopShortcut.READ_MODE
         }
     }
     return when (key) {
@@ -713,6 +717,7 @@ private fun DesktopShell(
             DesktopShortcut.SIDEBAR_FILES -> toggleSidebarTab(SidebarTab.FILES)
             DesktopShortcut.FOCUS_MODE -> editor?.toggleFocusMode() ?: return@onRegisterShortcut false
             DesktopShortcut.TYPEWRITER_MODE -> editor?.toggleTypewriterMode() ?: return@onRegisterShortcut false
+            DesktopShortcut.READ_MODE -> editor?.toggleReadMode() ?: return@onRegisterShortcut false
             // Zoom = tamanho da fonte do editor; `normalized()` limita a 12..24 sp e persiste como no modal.
             DesktopShortcut.ZOOM_IN -> setFontSize(prefs.fontSizeSp + 1f)
             DesktopShortcut.ZOOM_OUT -> setFontSize(prefs.fontSizeSp - 1f)
@@ -1021,6 +1026,7 @@ private fun DesktopShell(
                     onToggleSource = { activeTab?.editorState?.toggleSourceMode() },
                     onToggleFocus = { activeTab?.editorState?.toggleFocusMode() },
                     onToggleTypewriter = { activeTab?.editorState?.toggleTypewriterMode() },
+                    onToggleRead = { activeTab?.editorState?.toggleReadMode() },
                     onShowWordCount = {
                         if (activeTab != null) showWordCountModal = true
                     },
@@ -1836,6 +1842,7 @@ private fun DesktopFooterBar(
     onToggleSource: () -> Unit,
     onToggleFocus: () -> Unit,
     onToggleTypewriter: () -> Unit,
+    onToggleRead: () -> Unit,
     onShowWordCount: () -> Unit,
 ) {
     val s = LocalJotStrings.current
@@ -1867,6 +1874,13 @@ private fun DesktopFooterBar(
             label = s.typewriter,
             active = activeTab?.editorState?.isTypewriterMode == true,
             onClick = onToggleTypewriter,
+        )
+        // Rótulo mostra o modo de destino: "Ler" editando, "Editar" lendo.
+        val reading = activeTab?.editorState?.isReadMode == true
+        FooterToggleButton(
+            label = if (reading) s.editMode else s.readMode,
+            active = reading,
+            onClick = onToggleRead,
         )
         Spacer(Modifier.weight(1f))
         if (activeTab != null) {
@@ -2221,6 +2235,42 @@ private fun PreferencesModal(
                     }
                 }
 
+                Text(text = s.bodyFont, style = MaterialTheme.typography.bodySmall, color = MdTokens.muted)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (font in BodyFont.entries) {
+                        val selected = prefs.bodyFont == font
+                        Surface(
+                            onClick = { onPrefsChange(prefs.copy(bodyFont = font)) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(6.dp),
+                            color = MdTokens.background,
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) MdTokens.activeItemBorder else MdTokens.tableBorder,
+                            ),
+                        ) {
+                            Text(
+                                text = when (font) {
+                                    BodyFont.THEME -> s.fontTheme
+                                    BodyFont.SANS -> s.fontSans
+                                    BodyFont.SERIF -> s.fontSerif
+                                    BodyFont.MONO -> s.fontMono
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = MdTokens.text,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                            )
+                        }
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2261,6 +2311,17 @@ private fun PreferencesModal(
                         },
                         valueRange = 680f..1100f,
                     )
+                }
+
+                // Prévia ao vivo: onPrefsChange aplica tema/fonte/tamanho em MdTokens.
+                Text(text = s.preview, style = MaterialTheme.typography.bodySmall, color = MdTokens.muted)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(6.dp),
+                    color = MdTokens.background,
+                    border = BorderStroke(1.dp, MdTokens.tableBorder),
+                ) {
+                    PrefsPreview(Modifier.padding(12.dp))
                 }
 
                 HorizontalDivider(color = MdTokens.tableBorder)

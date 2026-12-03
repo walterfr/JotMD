@@ -30,6 +30,7 @@ class DesktopShortcutTest {
         assertEquals(DesktopShortcut.ZOOM_IN, ctrl(Key.Equals, shift = true))
         assertEquals(DesktopShortcut.ZOOM_OUT, ctrl(Key.Minus, shift = true))
         assertEquals(DesktopShortcut.ZOOM_RESET, ctrl(Key.Zero, shift = true))
+        assertEquals(DesktopShortcut.READ_MODE, ctrl(Key.E, shift = true))
     }
 
     @Test
