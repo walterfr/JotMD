@@ -1,9 +1,11 @@
 package io.github.walterfr.jotmd.editor
 
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.walterfr.jotmd.core.parse
 import io.github.walterfr.jotmd.editor.ops.SmartTab
 import io.github.walterfr.jotmd.editor.ops.smartTab
 import java.util.Locale
@@ -131,6 +133,46 @@ class EditorPreferencesAndI18nTest {
             assertEquals(560.dp, MdTokens.sourceMaxColumnWidth)
         } finally {
             MdTokens.applyPreferences(EditorPrefs(themePreset = previous))
+        }
+    }
+
+    @Test
+    fun `BodyFont fromId e toMap-fromMap preservam a fonte e caem em THEME se inválida`() {
+        for (font in BodyFont.entries) {
+            assertEquals(font, BodyFont.fromId(font.id))
+            assertEquals(font, EditorPrefs.fromMap(EditorPrefs(bodyFont = font).toMap()).bodyFont)
+        }
+        assertEquals(BodyFont.SERIF, BodyFont.fromId(" SERIF "))
+        assertEquals(BodyFont.THEME, BodyFont.fromId("comic"))
+        assertEquals(BodyFont.THEME, BodyFont.fromId(null))
+        assertEquals(BodyFont.THEME, EditorPrefs.fromMap(mapOf("bodyFont" to "comic")).bodyFont)
+    }
+
+    @Test
+    fun `MdTokens applyPreferences resolve bodyFont e bodyFontFamily`() {
+        val expected = mapOf(
+            BodyFont.THEME to FontFamily.Default,
+            BodyFont.SANS to FontFamily.SansSerif,
+            BodyFont.SERIF to FontFamily.Serif,
+            BodyFont.MONO to FontFamily.Monospace,
+        )
+        try {
+            for ((font, family) in expected) {
+                MdTokens.applyPreferences(EditorPrefs(bodyFont = font))
+                assertEquals(font, MdTokens.bodyFont)
+                assertEquals(family, MdTokens.bodyFontFamily)
+                assertEquals(family, bodyStyle.fontFamily)
+            }
+        } finally {
+            MdTokens.applyPreferences(EditorPrefs())
+        }
+    }
+
+    @Test
+    fun `previewSample de PT-BR e EN rende pelo menos 4 blocos`() {
+        for (strings in listOf(PtBrStrings, EnStrings)) {
+            assertTrue(strings.previewSample.isNotBlank())
+            assertTrue(parse(strings.previewSample).blocks.size >= 4)
         }
     }
 

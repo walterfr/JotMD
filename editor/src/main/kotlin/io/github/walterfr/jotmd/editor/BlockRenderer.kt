@@ -262,6 +262,7 @@ internal val bodyStyle: TextStyle
         color = MdTokens.text,
         fontSize = MdTokens.base,
         lineHeight = MdTokens.bodyLineHeight,
+        fontFamily = MdTokens.bodyFontFamily,
     )
 
 @Composable

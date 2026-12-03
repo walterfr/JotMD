@@ -233,6 +233,18 @@ object MdTokens {
     /** Fonte do texto escolhida nas Preferências (ver [BodyFont]). */
     var bodyFont by mutableStateOf(BodyFont.THEME)
 
+    /**
+     * Família resolvida de [bodyFont] para o texto renderizado. Nenhum preset define
+     * família própria, então [BodyFont.THEME] cai na padrão do sistema.
+     */
+    val bodyFontFamily: FontFamily
+        get() = when (bodyFont) {
+            BodyFont.THEME -> FontFamily.Default
+            BodyFont.SANS -> FontFamily.SansSerif
+            BodyFont.SERIF -> FontFamily.Serif
+            BodyFont.MONO -> FontFamily.Monospace
+        }
+
     fun applyPreferences(prefs: EditorPrefs) {
         val p = prefs.normalized()
         themePreset = p.themePreset

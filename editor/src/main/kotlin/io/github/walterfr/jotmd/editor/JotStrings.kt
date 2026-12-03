@@ -112,6 +112,8 @@ data class JotStrings(
     val fontMono: String,
     /** Rótulo da prévia nas Preferências. */
     val preview: String,
+    /** Markdown de exemplo renderizado na prévia das Preferências. */
+    val previewSample: String,
     private val replacedSuffix: String,
     private val renameFailedPrefix: String,
 ) {
@@ -231,6 +233,10 @@ val PtBrStrings = JotStrings(
     fontSerif = "Serifada",
     fontMono = "Monoespaçada",
     preview = "Prévia",
+    previewSample = "## Título de exemplo\n\n" +
+        "Um parágrafo com **negrito**, *itálico*, um [link](https://example.com) e `código`.\n\n" +
+        "> Uma citação curta.\n\n" +
+        "- Primeiro item\n- Segundo item\n",
     replacedSuffix = "substituído(s)",
     renameFailedPrefix = "Não foi possível renomear",
 )
@@ -337,6 +343,10 @@ val EnStrings = JotStrings(
     fontSerif = "Serif",
     fontMono = "Monospace",
     preview = "Preview",
+    previewSample = "## Sample heading\n\n" +
+        "A paragraph with **bold**, *italic*, a [link](https://example.com) and `code`.\n\n" +
+        "> A short quote.\n\n" +
+        "- First item\n- Second item\n",
     replacedSuffix = "replaced",
     renameFailedPrefix = "Could not rename",
 )
