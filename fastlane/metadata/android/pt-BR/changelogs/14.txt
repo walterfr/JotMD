@@ -1,0 +1,1 @@
+- Instalador Windows cria entrada no Menu Iniciar e atalho na área de trabalho.

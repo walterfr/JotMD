@@ -184,7 +184,7 @@ Concluído em `v0.6.1` (`versionCode 12`):
 
 - **Compatibilidade OpenJDK 21 (F-Droid buildserver):** removida trava `jvmToolchain(17)` em `core-md/build.gradle.kts` em favor de `sourceCompatibility`/`targetCompatibility` 17 + `compilerOptions.jvmTarget = JVM_17`; receita `fdroid/io.github.walterfr.jotmd.yml` ajustada (`AutoUpdateMode: Version`, categorias ordenadas, LF) no MR `!59583`.
 
-Concluído em `v0.7.0` (`versionCode 13`):
+Concluído em `v0.7.0` (`versionCode 13`) e `v0.7.1` (`versionCode 14`, atalhos do MSI):
 
 - **Atalhos do Typora (DESIGN.md §7):** `ops/HeadingOps.kt` (`Ctrl+0..6`, `Ctrl+=`/`Ctrl+-`:
   escada parágrafo↔H6…H1, mesmo nível alterna para parágrafo, só a linha do cursor vira

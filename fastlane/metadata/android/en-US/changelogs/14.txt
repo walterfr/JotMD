@@ -1,0 +1,1 @@
+- Windows installer adds a Start menu entry and a desktop shortcut.
