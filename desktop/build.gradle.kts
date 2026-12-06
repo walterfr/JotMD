@@ -30,8 +30,17 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "JotMD"
             packageVersion = desktopPackageVersion
+            description = "Editor de Markdown no estilo Typora"
+            // ponytail: vendor fica no padrão do jpackage porque o UpgradeCode do MSI é
+            // derivado de vendor + nome; trocar quebraria a atualização das versões já
+            // instaladas (winget/MSI). Para definir vendor, fixar antes `upgradeUuid` com o
+            // UpgradeCode atual lido do MSI publicado.
             windows {
                 iconFile.set(project.file("src/main/resources/jotmd.ico"))
+                // Sem isso o MSI não cria entrada no Menu Iniciar nem atalho (instalação via winget).
+                menu = true
+                menuGroup = "JotMD"
+                shortcut = true
             }
         }
     }

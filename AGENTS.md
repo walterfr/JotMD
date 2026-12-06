@@ -218,6 +218,7 @@ Pendente:
 - Atalhos do §7 ainda ausentes: `Ctrl+E` (escopo de estilo), `Ctrl+Shift+C` (copiar como
   Markdown), `Ctrl+Shift+N` (nova janela no desktop). Desktop sem teste manual dos atalhos
   (`Ctrl+Tab` pode ser engolido pelo AWT; conferir `=`/`,` em ABNT2).
+- winget: `scripts/winget-manifest.ps1 -Version X` gera e valida os manifestos de `walterfr.JotMD` a partir do release (sem baixar o MSI); 1ª versão vai por PR manual em `microsoft/winget-pkgs`, as seguintes pelo job `winget` (`winget-releaser`, secret `WINGET_TOKEN`). MSI passa a criar Menu Iniciar + atalho a partir da v0.7.1.
 - Acompanhar aprovação/merge do MR `!59583` no `fdroiddata` (`fdroid/io.github.walterfr.jotmd.yml` → `metadata/io.github.walterfr.jotmd.yml`).
 
 ## Armadilhas já pagas (não repetir)
