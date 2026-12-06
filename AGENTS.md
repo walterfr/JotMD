@@ -184,7 +184,7 @@ Concluído em `v0.6.1` (`versionCode 12`):
 
 - **Compatibilidade OpenJDK 21 (F-Droid buildserver):** removida trava `jvmToolchain(17)` em `core-md/build.gradle.kts` em favor de `sourceCompatibility`/`targetCompatibility` 17 + `compilerOptions.jvmTarget = JVM_17`; receita `fdroid/io.github.walterfr.jotmd.yml` ajustada (`AutoUpdateMode: Version`, categorias ordenadas, LF) no MR `!59583`.
 
-No `main`, ainda sem versão (2026-12-02):
+Concluído em `v0.7.0` (`versionCode 13`):
 
 - **Atalhos do Typora (DESIGN.md §7):** `ops/HeadingOps.kt` (`Ctrl+0..6`, `Ctrl+=`/`Ctrl+-`:
   escada parágrafo↔H6…H1, mesmo nível alterna para parágrafo, só a linha do cursor vira
@@ -218,7 +218,6 @@ Pendente:
 - Atalhos do §7 ainda ausentes: `Ctrl+E` (escopo de estilo), `Ctrl+Shift+C` (copiar como
   Markdown), `Ctrl+Shift+N` (nova janela no desktop). Desktop sem teste manual dos atalhos
   (`Ctrl+Tab` pode ser engolido pelo AWT; conferir `=`/`,` em ABNT2).
-- Criar a página `walterfr.itch.io/jotmd` (gratuita + doação) e o secret `BUTLER_API_KEY`.
 - Acompanhar aprovação/merge do MR `!59583` no `fdroiddata` (`fdroid/io.github.walterfr.jotmd.yml` → `metadata/io.github.walterfr.jotmd.yml`).
 
 ## Armadilhas já pagas (não repetir)

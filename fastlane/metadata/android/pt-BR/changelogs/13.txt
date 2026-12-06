@@ -1,0 +1,3 @@
+- Atalhos de teclado do Typora: Ctrl+0..6, Ctrl+=/-, Ctrl+\, Ctrl+Shift+K/M, listas, citação, seleção, abas, foco, zoom e mais.
+- Modo leitura (Ler/Editar, Ctrl+Shift+E): tocar no texto não abre o teclado.
+- Escolha da fonte do texto e prévia ao vivo nas Preferências.
