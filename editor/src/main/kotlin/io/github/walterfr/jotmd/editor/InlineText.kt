@@ -14,6 +14,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import io.github.walterfr.jotmd.core.DocRefs
 import io.github.walterfr.jotmd.core.astOf
+import io.github.walterfr.jotmd.core.emojiShortcodeSpansIn
 import io.github.walterfr.jotmd.core.footnoteRefSpansIn
 import io.github.walterfr.jotmd.core.inlineMathSpansIn
 import io.github.walterfr.jotmd.core.normalizeRefLabel
@@ -279,8 +280,13 @@ internal class Ctx private constructor(
                 extendedSkips,
                 SpanStyle(textDecoration = TextDecoration.Underline),
             )
+            // `:nome:` vira o emoji (sem link); fora de código e de `$math$`.
+            val emojis = emojiShortcodeSpansIn(src).mapNotNull { (range, emoji) ->
+                if (extendedSkips.any { r -> range.first <= r.last && r.first <= range.last }) null else Special(range, emoji)
+            }
             // `[[#topo]]` também casa como tag; o que começa antes vence.
-            val sorted = (wikis + footnotes + mathSpans + tags + highlights + underlines).sortedBy { it.range.first }
+            val sorted = (wikis + footnotes + mathSpans + tags + highlights + underlines + emojis)
+                .sortedBy { it.range.first }
             val kept = ArrayList<Special>()
             for (s in sorted) if (kept.isEmpty() || s.range.first > kept.last().range.last) kept += s
             return Ctx(src, kept, refs)

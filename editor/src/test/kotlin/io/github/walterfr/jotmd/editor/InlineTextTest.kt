@@ -439,4 +439,13 @@ class InlineTextTest {
             MdTokens.themePreset = MdThemePreset.GITHUB
         }
     }
+
+    @Test
+    fun `emoji por código troca o texto exibido e fica literal em código`() {
+        assertEquals("oi 😄 e 🚀!", inlineText("oi :smile: e :rocket:!").text)
+        assertEquals("👍👎", inlineText(":+1::-1:").text)
+        assertEquals(":smile:", inlineText("`:smile:`").text)
+        assertEquals("a :naoexiste: b", inlineText("a :naoexiste: b").text)
+        assertEquals("forte 🔥", inlineText("**forte :fire:**").text)
+    }
 }
