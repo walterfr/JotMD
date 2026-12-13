@@ -71,6 +71,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,6 +106,13 @@ import io.github.walterfr.jotmd.core.findInDocument
 import io.github.walterfr.jotmd.core.importDocumentBytes
 import io.github.walterfr.jotmd.core.isValidSearchRegex
 import io.github.walterfr.jotmd.core.outlineOf
+import io.github.walterfr.jotmd.core.LineEnding
+import io.github.walterfr.jotmd.core.currentOutlineEntry
+import io.github.walterfr.jotmd.core.detectLineEnding
+import io.github.walterfr.jotmd.core.markdownToHtmlFragment
+import io.github.walterfr.jotmd.core.markdownToPlainText
+import io.github.walterfr.jotmd.core.outlineHasChildren
+import io.github.walterfr.jotmd.core.visibleOutlineEntries
 import io.github.walterfr.jotmd.core.selectionStatsOf
 import io.github.walterfr.jotmd.core.suggestedMarkdownTitle
 import io.github.walterfr.jotmd.editor.AppLanguage
@@ -312,6 +323,19 @@ private fun EditorHostScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var sessionRestored by remember { mutableStateOf(false) }
     var openedExternally by remember { mutableStateOf(false) }
+    var recentFiles by remember { mutableStateOf(loadRecentFiles(prefs)) }
+    var showRecentDialog by remember { mutableStateOf(false) }
+    var insertFinalNewline by remember {
+        mutableStateOf(runCatching { prefs.getBoolean(PREF_INSERT_FINAL_NEWLINE, false) }.getOrDefault(false))
+    }
+    SideEffect { FileSession.insertFinalNewline = insertFinalNewline }
+    // Índice recolhível: títulos recolhidos (índices no outline) por aba.
+    val collapsedOutline = remember { mutableStateMapOf<Long, Set<Int>>() }
+
+    fun rememberRecent(uri: String, name: String) {
+        recentFiles = pushRecentFile(recentFiles, RecentFile(uri, name))
+        saveRecentFiles(prefs, recentFiles)
+    }
 
     fun sessionTabKey(tab: EditorTab): String? = tab.key ?: tab.draftId?.let { "draft:$it" }
 
@@ -498,6 +522,15 @@ private fun EditorHostScreen(
     val scope = rememberCoroutineScope()
 
     var showFindBar by remember { mutableStateOf(false) }
+    val findFocus = remember { FocusRequester() }
+    val replaceFocus = remember { FocusRequester() }
+    // Ctrl+F/Ctrl+H: sobe o nonce e o efeito foca o campo depois que a barra entrou na composição.
+    var findFocusNonce by remember { mutableStateOf(0) }
+    var findFocusReplace by remember { mutableStateOf(false) }
+    LaunchedEffect(findFocusNonce) {
+        if (findFocusNonce == 0 || !showFindBar) return@LaunchedEffect
+        runCatching { (if (findFocusReplace) replaceFocus else findFocus).requestFocus() }
+    }
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
     var caseSensitive by remember { mutableStateOf(false) }
@@ -644,6 +677,7 @@ private fun EditorHostScreen(
                 flushTab(current)
             }
             tabManager.select(existing.id)
+            rememberRecent(key, existing.title)
             notice = null
             return
         }
@@ -656,6 +690,9 @@ private fun EditorHostScreen(
                 name to content
             }
             if (loaded == null) {
+                // Recente que não abre mais (apagado/sem permissão) sai da lista.
+                recentFiles = removeRecentFile(recentFiles, key)
+                saveRecentFiles(prefs, recentFiles)
                 notice = s.importError
                 return@launch
             }
@@ -665,6 +702,7 @@ private fun EditorHostScreen(
             val newSession = FileSession(context.contentResolver, uri, lastSaved = text)
             val created = tabManager.openOrFocus(key, name, text, newSession, replaceInitialBlank = true)
             created.editorState.applyPreferences(prefsState)
+            rememberRecent(key, name)
             notice = null
         }
     }
@@ -771,6 +809,18 @@ private fun EditorHostScreen(
         } else if (tab.editorState.focusedId == null) {
             notice = s.tapBlockToPaste
         }
+    }
+
+    // "Copiar como" do Typora: seleção/bloco focado ou, sem foco, o documento inteiro.
+    // HTML vai como código-fonte no texto (igual ao Typora) e como htmlText para apps ricos.
+    fun copyAs(asHtml: Boolean = false, convert: (String) -> String) {
+        val editor = tabManager.activeTab.editorState
+        val out = convert(editor.markdownForCopy().ifEmpty { editor.text() })
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(
+            if (asHtml) ClipData.newHtmlText("JotMD", out, out) else ClipData.newPlainText("JotMD", out),
+        )
+        notice = s.copied
     }
 
     val open = rememberLauncherForActivityResult(OpenMarkdown()) { uri: Uri? ->
@@ -989,8 +1039,13 @@ private fun EditorHostScreen(
                 tabManager.selectRelative(if (shortcut == AppShortcut.NEXT_TAB) 1 else -1)
                 notice = null
             }
-            // A barra de busca já traz o campo Substituir: Ctrl+F e Ctrl+H abrem a mesma barra.
-            AppShortcut.FIND, AppShortcut.REPLACE -> showFindBar = true
+            // A barra de busca já traz o campo Substituir: Ctrl+F e Ctrl+H abrem a mesma barra,
+            // focando o campo de busca ou o de substituição.
+            AppShortcut.FIND, AppShortcut.REPLACE -> {
+                showFindBar = true
+                findFocusReplace = shortcut == AppShortcut.REPLACE
+                findFocusNonce++
+            }
             AppShortcut.PREFERENCES -> showPrefsDialog = true
             AppShortcut.TOGGLE_SIDEBAR -> if (drawerState.isOpen) {
                 scope.launch { drawerState.close() }
@@ -1217,34 +1272,63 @@ private fun EditorHostScreen(
                             )
                         }
                     } else {
+                        // "Highlight Current Header": bloco focado ou, sem foco, o primeiro visível.
+                        val editor = activeTab.editorState
+                        val focusedIndex = editor.focusedId?.let { fid -> editor.doc.blocks.indexOfFirst { it.id == fid } }
+                        val cursorBlock = focusedIndex?.takeIf { it >= 0 }
+                            ?: listStates[activeTab.id]?.firstVisibleItemIndex ?: 0
+                        val current = currentOutlineEntry(outline, cursorBlock)
+                        val collapsed = collapsedOutline[activeTab.id].orEmpty()
+                        val visible = remember(outline, collapsed) { visibleOutlineEntries(outline, collapsed) }
                         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                            items(outline, key = { "${it.blockId.v}:${it.blockIndex}" }) { entry ->
-                                Text(
-                                    text = entry.title,
-                                    style = if (entry.level <= 2) {
-                                        MaterialTheme.typography.titleSmall
-                                    } else {
-                                        MaterialTheme.typography.bodyMedium
-                                    },
-                                    color = MdTokens.text,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            items(visible, key = { "${outline[it].blockId.v}:${outline[it].blockIndex}" }) { i ->
+                                val entry = outline[i]
+                                val isCurrent = i == current
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            activeTab.editorState.focusBlockIndex(entry.blockIndex)
-                                            scope.launch {
-                                                listStates[activeTab.id]?.animateScrollToItem(entry.blockIndex)
-                                                drawerState.close()
-                                            }
+                                        .height(IntrinsicSize.Min)
+                                        .background(if (isCurrent) MdTokens.activeItemBackground else Color.Transparent),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .width(3.dp)
+                                            .fillMaxHeight()
+                                            .background(if (isCurrent) MdTokens.activeItemBorder else Color.Transparent),
+                                    )
+                                    Spacer(Modifier.width(((entry.level - 1) * 14).dp))
+                                    if (outlineHasChildren(outline, i)) {
+                                        OutlineToggle(expanded = i !in collapsed) {
+                                            val set = collapsedOutline[activeTab.id].orEmpty()
+                                            collapsedOutline[activeTab.id] = if (i in set) set - i else set + i
                                         }
-                                        .padding(
-                                            start = (16 + (entry.level - 1) * 14).dp,
-                                            top = 10.dp,
-                                            end = 16.dp,
-                                            bottom = 10.dp,
-                                        ),
-                                )
+                                    } else {
+                                        Spacer(Modifier.width(28.dp))
+                                    }
+                                    Text(
+                                        text = entry.title,
+                                        style = if (entry.level <= 2) {
+                                            MaterialTheme.typography.titleSmall
+                                        } else {
+                                            MaterialTheme.typography.bodyMedium
+                                        },
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else null,
+                                        color = MdTokens.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                activeTab.editorState.focusBlockIndex(entry.blockIndex)
+                                                scope.launch {
+                                                    listStates[activeTab.id]?.animateScrollToItem(entry.blockIndex)
+                                                    drawerState.close()
+                                                }
+                                            }
+                                            .padding(top = 10.dp, end = 16.dp, bottom = 10.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1376,6 +1460,13 @@ private fun EditorHostScreen(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text(s.recentFiles) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showRecentDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(s.saveAs) },
                                 onClick = {
                                     showMoreMenu = false
@@ -1414,6 +1505,61 @@ private fun EditorHostScreen(
                                     exportPdfLauncher.launch("$base.pdf")
                                 },
                             )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(s.copyAsMarkdown) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    copyAs { it }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.copyAsHtml) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    copyAs(asHtml = true) { markdownToHtmlFragment(it) }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.copyAsPlainText) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    copyAs { markdownToPlainText(it) }
+                                },
+                            )
+                            val editor = activeTab.editorState
+                            val canInsertParagraph = editor.focusedId != null && !editor.isReadMode
+                            DropdownMenuItem(
+                                text = { Text(s.insertParagraphBefore) },
+                                enabled = canInsertParagraph,
+                                onClick = {
+                                    showMoreMenu = false
+                                    editor.insertParagraph(before = true)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.insertParagraphAfter) },
+                                enabled = canInsertParagraph,
+                                onClick = {
+                                    showMoreMenu = false
+                                    editor.insertParagraph(before = false)
+                                },
+                            )
+                            // Só compõe com o menu aberto: detectar o final de linha aqui não pesa na edição.
+                            val ending = detectLineEnding(editor.text())
+                            val otherEnding = if (ending == LineEnding.LF) LineEnding.CRLF else LineEnding.LF
+                            DropdownMenuItem(
+                                text = { Text("${s.lineEndings}: ${ending.label} → ${otherEnding.label}") },
+                                enabled = !editor.isReadMode,
+                                onClick = {
+                                    showMoreMenu = false
+                                    // replaceAll é a troca do documento inteiro com desfazer (Ctrl+Z volta).
+                                    if (editor.replaceAll("\\r?\\n", otherEnding.sequence, regex = true) > 0) {
+                                        notice = "${s.lineEndings}: ${otherEnding.label}"
+                                    }
+                                },
+                            )
+                            HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("${s.theme}: ${prefsState.themePreset.displayName}") },
                                 onClick = {
@@ -1516,6 +1662,8 @@ private fun EditorHostScreen(
                         }
                     },
                     onClose = { showFindBar = false },
+                    findFocus = findFocus,
+                    replaceFocus = replaceFocus,
                 )
             }
             HorizontalDivider()
@@ -1723,6 +1871,45 @@ private fun EditorHostScreen(
             prefsState = prefsState,
             onUpdatePrefs = onUpdatePrefs,
             onDismiss = { showPrefsDialog = false },
+            insertFinalNewline = insertFinalNewline,
+            onInsertFinalNewlineChange = {
+                insertFinalNewline = it
+                prefs.edit().putBoolean(PREF_INSERT_FINAL_NEWLINE, it).apply()
+            },
+        )
+    }
+
+    if (showRecentDialog) {
+        AlertDialog(
+            onDismissRequest = { showRecentDialog = false },
+            title = { Text(s.recentFiles) },
+            text = {
+                if (recentFiles.isEmpty()) {
+                    Text(s.noRecentFiles, color = MdTokens.muted)
+                } else {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        for (recent in recentFiles) {
+                            TextButton(
+                                onClick = {
+                                    showRecentDialog = false
+                                    openUri(Uri.parse(recent.uri))
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    recent.name,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRecentDialog = false }) { Text(s.close) }
+            },
         )
     }
 
@@ -1858,6 +2045,8 @@ private fun PreferencesDialog(
     prefsState: EditorPrefs,
     onUpdatePrefs: (EditorPrefs) -> Unit,
     onDismiss: () -> Unit,
+    insertFinalNewline: Boolean,
+    onInsertFinalNewlineChange: (Boolean) -> Unit,
 ) {
     val s = LocalJotStrings.current
     AlertDialog(
@@ -1967,13 +2156,14 @@ private fun PreferencesDialog(
                 StepperPrefRow(
                     label = s.fontSize,
                     valueText = "${prefsState.fontSizeSp.toInt()} sp",
-                    canDecrease = prefsState.fontSizeSp > 14f,
-                    canIncrease = prefsState.fontSizeSp < 22f,
+                    // Mesma faixa de EditorPrefs.normalized() e do zoom Ctrl+Shift+=/-: 12..24 sp.
+                    canDecrease = prefsState.fontSizeSp > 12f,
+                    canIncrease = prefsState.fontSizeSp < 24f,
                     onDecrease = {
-                        onUpdatePrefs(prefsState.copy(fontSizeSp = (prefsState.fontSizeSp - 1f).coerceIn(14f, 22f)))
+                        onUpdatePrefs(prefsState.copy(fontSizeSp = (prefsState.fontSizeSp - 1f).coerceIn(12f, 24f)))
                     },
                     onIncrease = {
-                        onUpdatePrefs(prefsState.copy(fontSizeSp = (prefsState.fontSizeSp + 1f).coerceIn(14f, 22f)))
+                        onUpdatePrefs(prefsState.copy(fontSizeSp = (prefsState.fontSizeSp + 1f).coerceIn(12f, 24f)))
                     },
                 )
                 StepperPrefRow(
@@ -2076,6 +2266,14 @@ private fun PreferencesDialog(
                         checked = prefsState.restoreSession,
                         onCheckedChange = { onUpdatePrefs(prefsState.copy(restoreSession = it)) },
                     )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(s.insertFinalNewline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(checked = insertFinalNewline, onCheckedChange = onInsertFinalNewlineChange)
                 }
             }
         },
@@ -2244,6 +2442,20 @@ private fun DrawerTabButton(
     }
 }
 
+/** ▸/▾ do índice recolhível; toque sem roubar foco nem reiniciar o detector (Armadilha 5). */
+@Composable
+private fun OutlineToggle(expanded: Boolean, onToggle: () -> Unit) {
+    val currentOnToggle = rememberUpdatedState(onToggle)
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .pointerInput(Unit) { detectTapGestures(onTap = { currentOnToggle.value() }) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(if (expanded) "▾" else "▸", color = MdTokens.muted, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
 /** Chip de modo na barra superior sem roubar foco do `BasicTextField` ativo (Armadilha 5). */
 @Composable
 private fun ModeToggleChip(
@@ -2298,6 +2510,8 @@ private fun AndroidNoteFindBar(
     onReplaceCurrent: () -> Unit,
     onReplaceAll: () -> Unit,
     onClose: () -> Unit,
+    findFocus: FocusRequester,
+    replaceFocus: FocusRequester,
 ) {
     val s = LocalJotStrings.current
     val counter = if (matchCount == 0) "0/0" else "${matchIndex.coerceIn(0, matchCount - 1) + 1}/$matchCount"
@@ -2314,7 +2528,7 @@ private fun AndroidNoteFindBar(
                     placeholder = { Text(s.findInNote) },
                     singleLine = true,
                     isError = !regexValid,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusRequester(findFocus),
                 )
                 FindOptionChip(label = "Aa", active = caseSensitive, onClick = onToggleCaseSensitive)
                 FindOptionChip(label = "[ab]", active = wholeWord, onClick = onToggleWholeWord)
@@ -2344,7 +2558,7 @@ private fun AndroidNoteFindBar(
                     onValueChange = onReplaceChange,
                     placeholder = { Text(s.replaceWith) },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusRequester(replaceFocus),
                 )
                 TextButton(
                     onClick = onReplaceCurrent,

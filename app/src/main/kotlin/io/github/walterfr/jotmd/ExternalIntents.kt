@@ -13,6 +13,8 @@ import io.github.walterfr.jotmd.editor.MdThemePreset
 const val PREF_ROOT = "root_uri"
 const val PREF_DARK = "dark_theme"
 const val PREF_THEME = "theme_preset"
+/** Fora do `EditorPrefs`: só o shell Android grava arquivo. */
+const val PREF_INSERT_FINAL_NEWLINE = "insert_final_newline"
 
 private const val PREF_FONT_SIZE = "font_size_sp"
 private const val PREF_MAX_COLUMN_WIDTH = "max_column_width_dp"

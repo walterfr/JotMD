@@ -3,6 +3,7 @@ package io.github.walterfr.jotmd
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
+import io.github.walterfr.jotmd.core.ensureFinalNewline
 import java.io.OutputStreamWriter
 
 /**
@@ -34,17 +35,28 @@ class FileSession(
     // estar gravando em IO a mesma sessão.
     @Synchronized
     fun saveIfChanged(text: String): Boolean {
+        // Compara o texto do editor (sem a quebra final): abrir sem mexer continua sem regravar.
         if (text == lastSaved) return false
+        val bytes = if (insertFinalNewline) ensureFinalNewline(text) else text
         val out = runCatching { resolver.openOutputStream(uri, "rwt") }.getOrNull()
             ?: resolver.openOutputStream(uri, "wt")
             ?: error("sem stream de escrita: $uri")
         out.use { stream ->
             OutputStreamWriter(stream, Charsets.UTF_8).use { writer ->
-                writer.write(text)
+                writer.write(bytes)
                 writer.flush()
             }
         }
         lastSaved = text
         return true
+    }
+
+    companion object {
+        /**
+         * Preferência "Inserir nova linha no final ao salvar" (SharedPreferences do app).
+         * ponytail: global do processo, todas as sessões gravam por aqui; vira parâmetro se surgir preferência por arquivo.
+         */
+        @Volatile
+        var insertFinalNewline: Boolean = false
     }
 }
