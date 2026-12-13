@@ -31,6 +31,8 @@ import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -155,6 +157,7 @@ private fun FocusedBlockField(
     var hadFocus by remember(block.id) { mutableStateOf(false) }
     val focusRequester = remember(block.id) { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val clipboard = LocalClipboardManager.current
     LaunchedEffect(block.id, state.focusRequestNonce) {
         focusRequester.requestFocus()
         keyboardController?.show()
@@ -191,9 +194,9 @@ private fun FocusedBlockField(
             // No Android o teclado virtual (ex.: SwiftKey) recebe a tecla ANTES da view e
             // engole Ctrl+0..9; os atalhos com Ctrl/Alt precisam ser tratados antes dele.
             .onPreInterceptKeyBeforeSoftKeyboard { event ->
-                (event.isCtrlPressed || event.isAltPressed) && handleKey(event, block, state)
+                (event.isCtrlPressed || event.isAltPressed) && handleKey(event, block, state, clipboard)
             }
-            .onPreviewKeyEvent { event -> handleKey(event, block, state) },
+            .onPreviewKeyEvent { event -> handleKey(event, block, state, clipboard) },
         textStyle = sourceStyle,
         cursorBrush = SolidColor(MdTokens.link),
         visualTransformation = visualTransformation,
@@ -242,9 +245,9 @@ private fun SourceGutter(text: String) {
  * Enter, Backspace no início, Delete no fim, `Tab`/`Shift+Tab`, `↑`/`↓` nas
  * bordas e atalhos `Ctrl+*` (`B`, `I`, `U`, `K`, `T`, `Z`, `Y`, `Shift+Z`, `/`) e os de
  * Parágrafo/Formato/seleção do Typora (`0..6`, `=`, `-`, `\`, `Shift+Q/[/]/\``/I`,
- * `[`, `]`, `L`, `D`, `Shift+D/K/M`, `Home`, `End`, `J`, `Alt+Shift+5`) — tabela em DESIGN.md §7.
+ * `[`, `]`, `L`, `D`, `E`, `Shift+C/D/K/M`, `Home`, `End`, `J`, `Alt+Shift+5`) — tabela em DESIGN.md §7.
  */
-private fun handleKey(event: KeyEvent, block: Block, state: EditorState): Boolean {
+private fun handleKey(event: KeyEvent, block: Block, state: EditorState, clipboard: ClipboardManager): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     val cursor = state.editValue.selection
     val text = state.editValue.text
@@ -293,6 +296,12 @@ private fun handleKey(event: KeyEvent, block: Block, state: EditorState): Boolea
         event.isCtrlPressed && event.key == Key.MoveHome -> state.jumpToTop()
         event.isCtrlPressed && event.key == Key.MoveEnd -> state.jumpToBottom()
         event.isCtrlPressed && !event.isShiftPressed && event.key == Key.J -> state.jumpToSelection()
+        event.isCtrlPressed && !event.isShiftPressed && event.key == Key.E -> state.selectStyleScope()
+        event.isCtrlPressed && event.isShiftPressed && event.key == Key.C -> {
+            val markdown = state.markdownForCopy()
+            if (markdown.isNotEmpty()) clipboard.setText(AnnotatedString(markdown))
+            markdown.isNotEmpty()
+        }
         event.isCtrlPressed && event.key == Key.B -> {
             state.wrapSelection("**")
             true

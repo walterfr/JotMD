@@ -46,6 +46,7 @@ import io.github.walterfr.jotmd.editor.ops.smartEnter
 import io.github.walterfr.jotmd.editor.ops.smartSplitInline
 import io.github.walterfr.jotmd.editor.ops.smartTab
 import io.github.walterfr.jotmd.editor.ops.splitAt
+import io.github.walterfr.jotmd.editor.ops.styleScopeSelection
 import io.github.walterfr.jotmd.editor.ops.toggleTask
 
 /**
@@ -90,14 +91,51 @@ class EditorState(initialText: String = "") {
         if (isReadMode) focusedId = null
     }
 
-    /** `Ctrl+E` do Typora: seleciona o trecho de estilo inline sob o cursor (ex.: o conteúdo de `**x**`). CONTRATO. */
-    fun selectStyleScope(): Boolean = false
+    /**
+     * Guarda única do modo leitura nos mutadores alcançáveis sem bloco focado (undo/redo,
+     * substituir, colar, tabela, fusão). [toggleTask] fica liberado: o toque é deliberado.
+     */
+    private val readOnly: Boolean get() = isReadMode
 
-    /** "Insert Paragraph Before/After": parágrafo vazio antes/depois do bloco focado, já focado. CONTRATO. */
-    fun insertParagraph(before: Boolean): Boolean = false
+    /**
+     * `Ctrl+E` do Typora: seleciona o trecho de estilo inline sob o cursor (ex.: o conteúdo de `**x**`);
+     * repetir expande (ver [styleScopeSelection]); sem trecho, seleciona a linha como [selectLine].
+     */
+    fun selectStyleScope(): Boolean {
+        if (focusedId == null) return false
+        val sel = editValue.selection
+        val range = styleScopeSelection(editValue.text, sel.start, sel.end) ?: return selectLine()
+        editValue = editValue.copy(selection = TextRange(range.first, range.last + 1))
+        return true
+    }
 
-    /** Markdown para "Copiar como": seleção do bloco focado ou, sem seleção, o bloco inteiro; "" sem foco. CONTRATO. */
-    fun markdownForCopy(): String = ""
+    /** "Insert Paragraph Before/After": parágrafo vazio antes/depois do bloco focado, já focado. */
+    fun insertParagraph(before: Boolean): Boolean {
+        val id = focusedId ?: return false
+        val index = doc.blocks.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        recordUndoCheckpoint(force = true)
+        val block = doc.blocks[index]
+        val sep = if (block.trailing.contains("\n\n") || block.trailing.contains("\r\n\r\n")) block.trailing else "\n\n"
+        val replacement = if (before) {
+            listOf(Block(ids.next(), BlockType.PARAGRAPH, "", sep), block)
+        } else {
+            // O parágrafo herda o separador original: o que vem depois fica byte a byte igual.
+            val paragraph = Block(ids.next(), BlockType.PARAGRAPH, "", block.trailing)
+            listOf(block.copy(trailing = sep), paragraph)
+        }
+        doc = doc.copy(blocks = doc.blocks.subList(0, index) + replacement + doc.blocks.subList(index + 1, doc.blocks.size))
+        focusedId = replacement[if (before) 0 else 1].id
+        editValue = TextFieldValue("", TextRange(0))
+        clearStaleEcho()
+        return true
+    }
+
+    /** Markdown para "Copiar como": seleção do bloco focado ou, sem seleção, o bloco inteiro; "" sem foco. */
+    fun markdownForCopy(): String {
+        if (focusedId == null) return ""
+        return if (editValue.selection.collapsed) editValue.text else selectedText()
+    }
     var scrollRequestNonce: Int by mutableStateOf(0)
         private set
     var scrollRequestBlockIndex: Int? = null
@@ -656,6 +694,7 @@ class EditorState(initialText: String = "") {
 
     /** Backspace no offset 0: funde [id] com o bloco anterior e reparseia. No-op sem anterior. */
     fun mergeWithPreviousBlock(id: BlockId) {
+        if (readOnly) return
         val index = doc.blocks.indexOfFirst { it.id == id }
         if (index <= 0) return
         recordUndoCheckpoint()
@@ -798,6 +837,7 @@ class EditorState(initialText: String = "") {
      * `FRONT_MATTER` e `CODE_FENCE` e gravando um checkpoint próprio de undo.
      */
     fun replaceMatch(match: DocMatch, replacement: String): Boolean {
+        if (readOnly) return false
         val block = doc.blocks.getOrNull(match.blockIndex) ?: return false
         if (block.id != match.blockId) return false
         val start = match.rangeInBlock.first
@@ -834,6 +874,7 @@ class EditorState(initialText: String = "") {
         wholeWord: Boolean = false,
         regex: Boolean = false,
     ): Int {
+        if (readOnly) return 0
         val (updated, count) = replaceAllInText(text(), query, replacement, caseSensitive, wholeWord, regex)
         if (count == 0) return 0
 
@@ -863,6 +904,7 @@ class EditorState(initialText: String = "") {
 
     /** Insere tabela GFM vazia no bloco focado (ou ao fim do documento) e a mantém focada. */
     fun insertTable(cols: Int = 3, dataRows: Int = 3): Boolean {
+        if (readOnly) return false
         val tableMd = newTableMarkdown(cols, dataRows)
         recordUndoCheckpoint(force = true)
         val fid = focusedId
@@ -939,6 +981,7 @@ class EditorState(initialText: String = "") {
      * blocos compostos) ou anexa ao documento quando nada estiver focado.
      */
     fun pasteMarkdownAtCursor(markdown: String): Boolean {
+        if (readOnly) return false
         if (markdown.isEmpty()) return false
         val normalized = markdown.replace("\r\n", "\n")
         val fid = focusedId
@@ -1057,6 +1100,7 @@ class EditorState(initialText: String = "") {
     }
 
     private fun applyTableEdit(blockId: BlockId, transform: (String) -> String?): Boolean {
+        if (readOnly) return false
         val index = doc.blocks.indexOfFirst { it.id == blockId }
         if (index < 0) return false
         val block = doc.blocks[index]
@@ -1091,11 +1135,13 @@ class EditorState(initialText: String = "") {
     }
 
     fun undo() {
+        if (readOnly) return
         val restored = undo.undo(currentFrame()) ?: return
         applyFrame(restored)
     }
 
     fun redo() {
+        if (readOnly) return
         val restored = undo.redo(currentFrame()) ?: return
         applyFrame(restored)
     }

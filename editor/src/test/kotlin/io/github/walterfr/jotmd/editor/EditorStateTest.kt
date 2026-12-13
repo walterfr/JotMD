@@ -1197,6 +1197,10 @@ class EditorStateTest {
 
         s.toggleTask(s.doc.blocks[1].id, 0)
         assertEquals("# T\n\n- [x] a\n\nfim\n", s.text())
+        // Undo não muda o documento em modo leitura; volta a valer ao sair dele.
+        s.undo()
+        assertEquals("# T\n\n- [x] a\n\nfim\n", s.text())
+        s.toggleReadMode()
         s.undo()
         assertEquals(original, s.text())
         assertNull(s.focusedId)
@@ -1223,5 +1227,104 @@ class EditorStateTest {
         s.focusOrCreateBlock()
         assertTrue(s.doc.blocks.isEmpty())
         assertEquals("", s.text())
+    }
+
+    // --- Ctrl+E, inserir parágrafo, copiar como Markdown e modo leitura ---
+
+    private fun focused(text: String, blockIndex: Int = 0, start: Int, end: Int = start): EditorState {
+        val s = EditorState(text)
+        val block = s.doc.blocks[blockIndex]
+        s.focus(block)
+        s.edit(TextFieldValue(block.source, TextRange(start, end)))
+        return s
+    }
+
+    @Test
+    fun selectStyleScopeSelectsContentThenMarkers() {
+        val s = focused("a **bold** c\n", start = 6)
+        assertTrue(s.selectStyleScope())
+        assertEquals("bold", s.selectedText())
+        assertTrue(s.selectStyleScope())
+        assertEquals("**bold**", s.selectedText())
+        assertEquals("a **bold** c\n", s.text())
+    }
+
+    @Test
+    fun selectStyleScopeWithoutSpanSelectsLineContent() {
+        val s = focused("- um item\n", start = 4)
+        assertTrue(s.selectStyleScope())
+        assertEquals("um item", s.selectedText())
+    }
+
+    @Test
+    fun selectStyleScopeWithoutFocusIsFalse() {
+        assertFalse(EditorState("a **b**\n").selectStyleScope())
+    }
+
+    @Test
+    fun insertParagraphAfterKeepsRestByteExactAndUndoes() {
+        val s = focused("a\n\nb\n", start = 1)
+        assertTrue(s.insertParagraph(before = false))
+        assertEquals("a\n\n\n\nb\n", s.text())
+        val p = s.doc.blocks[1]
+        assertEquals(BlockType.PARAGRAPH, p.type)
+        assertEquals(p.id, s.focusedId)
+        assertEquals(TextFieldValue("", TextRange(0)), s.editValue)
+        s.undo()
+        assertEquals("a\n\nb\n", s.text())
+    }
+
+    @Test
+    fun insertParagraphBeforeAndAtEdges() {
+        val mid = focused("a\n\nb\n", blockIndex = 1, start = 0)
+        assertTrue(mid.insertParagraph(before = true))
+        assertEquals("a\n\n\n\nb\n", mid.text())
+        assertEquals(mid.doc.blocks[1].id, mid.focusedId)
+
+        val first = focused("a\n", start = 0)
+        assertTrue(first.insertParagraph(before = true))
+        assertEquals("\n\na\n", first.text())
+
+        val last = focused("a\n", start = 1)
+        assertTrue(last.insertParagraph(before = false))
+        assertEquals("a\n\n\n", last.text())
+    }
+
+    @Test
+    fun insertParagraphNeedsFocusAndEditMode() {
+        assertFalse(EditorState("a\n").insertParagraph(before = false))
+        val s = focused("a\n", start = 0)
+        s.toggleReadMode()
+        assertFalse(s.insertParagraph(before = true))
+        assertEquals("a\n", s.text())
+    }
+
+    @Test
+    fun markdownForCopyUsesSelectionOrWholeBlock() {
+        assertEquals("", EditorState("a\n").markdownForCopy())
+        assertEquals("**b** c", focused("a **b** c\n\nz\n", start = 9, end = 2).markdownForCopy())
+        assertEquals("a **b** c", focused("a **b** c\n\nz\n", start = 3).markdownForCopy())
+    }
+
+    @Test
+    fun readModeBlocksUndoRedoReplaceAndInsertsButNotTaskToggle() {
+        val s = focused("- [ ] tarefa\n\nalfa\n", blockIndex = 1, start = 4)
+        s.edit(TextFieldValue("alfa!", TextRange(5)))
+        s.undo()
+        s.redo()
+        assertEquals("- [ ] tarefa\n\nalfa!\n", s.text())
+        s.toggleReadMode()
+
+        s.undo()
+        s.redo()
+        assertEquals(0, s.replaceAll("alfa", "beta"))
+        val match = findInDocument(s.doc, "alfa").first()
+        assertFalse(s.replaceMatch(match, "beta"))
+        assertFalse(s.insertTable())
+        assertFalse(s.pasteMarkdownAtCursor("colado"))
+        assertEquals("- [ ] tarefa\n\nalfa!\n", s.text())
+
+        s.toggleTask(s.doc.blocks[0].id, 0)
+        assertEquals("- [x] tarefa\n\nalfa!\n", s.text())
     }
 }
