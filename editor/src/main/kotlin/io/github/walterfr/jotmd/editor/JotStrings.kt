@@ -112,6 +112,17 @@ data class JotStrings(
     val fontMono: String,
     /** Rótulo da prévia nas Preferências. */
     val preview: String,
+    val copyAsMarkdown: String,
+    val copyAsHtml: String,
+    val copyAsPlainText: String,
+    val copied: String,
+    val insertParagraphBefore: String,
+    val insertParagraphAfter: String,
+    val recentFiles: String,
+    val noRecentFiles: String,
+    val lineEndings: String,
+    val insertFinalNewline: String,
+    val newWindow: String,
     /** Markdown de exemplo renderizado na prévia das Preferências. */
     val previewSample: String,
     private val replacedSuffix: String,
@@ -233,6 +244,17 @@ val PtBrStrings = JotStrings(
     fontSerif = "Serifada",
     fontMono = "Monoespaçada",
     preview = "Prévia",
+    copyAsMarkdown = "Copiar como Markdown",
+    copyAsHtml = "Copiar como HTML",
+    copyAsPlainText = "Copiar como texto puro",
+    copied = "Copiado",
+    insertParagraphBefore = "Inserir parágrafo antes",
+    insertParagraphAfter = "Inserir parágrafo depois",
+    recentFiles = "Arquivos recentes",
+    noRecentFiles = "Nenhum arquivo recente",
+    lineEndings = "Final de linha",
+    insertFinalNewline = "Inserir nova linha no final ao salvar",
+    newWindow = "Nova janela",
     previewSample = "## Título de exemplo\n\n" +
         "Um parágrafo com **negrito**, *itálico*, um [link](https://example.com) e `código`.\n\n" +
         "> Uma citação curta.\n\n" +
@@ -343,6 +365,17 @@ val EnStrings = JotStrings(
     fontSerif = "Serif",
     fontMono = "Monospace",
     preview = "Preview",
+    copyAsMarkdown = "Copy as Markdown",
+    copyAsHtml = "Copy as HTML",
+    copyAsPlainText = "Copy as Plain Text",
+    copied = "Copied",
+    insertParagraphBefore = "Insert Paragraph Before",
+    insertParagraphAfter = "Insert Paragraph After",
+    recentFiles = "Recent Files",
+    noRecentFiles = "No Recent Files",
+    lineEndings = "Line Endings",
+    insertFinalNewline = "Insert Final New Line On Save",
+    newWindow = "New Window",
     previewSample = "## Sample heading\n\n" +
         "A paragraph with **bold**, *italic*, a [link](https://example.com) and `code`.\n\n" +
         "> A short quote.\n\n" +

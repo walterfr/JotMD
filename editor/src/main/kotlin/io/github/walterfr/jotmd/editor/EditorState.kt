@@ -89,6 +89,15 @@ class EditorState(initialText: String = "") {
         isReadMode = !isReadMode
         if (isReadMode) focusedId = null
     }
+
+    /** `Ctrl+E` do Typora: seleciona o trecho de estilo inline sob o cursor (ex.: o conteúdo de `**x**`). CONTRATO. */
+    fun selectStyleScope(): Boolean = false
+
+    /** "Insert Paragraph Before/After": parágrafo vazio antes/depois do bloco focado, já focado. CONTRATO. */
+    fun insertParagraph(before: Boolean): Boolean = false
+
+    /** Markdown para "Copiar como": seleção do bloco focado ou, sem seleção, o bloco inteiro; "" sem foco. CONTRATO. */
+    fun markdownForCopy(): String = ""
     var scrollRequestNonce: Int by mutableStateOf(0)
         private set
     var scrollRequestBlockIndex: Int? = null
