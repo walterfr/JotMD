@@ -213,11 +213,28 @@ Concluído em `v0.7.0` (`versionCode 13`) e `v0.7.1` (`versionCode 14`, atalhos 
   (canais `android`, `windows`, `windows-installer`) quando o secret `BUTLER_API_KEY` existe;
   texto e configuração da página em `docs/itch-page.md`.
 
+No `main`, ainda sem versão (2026-12-13):
+
+- **Editor:** `Ctrl+E` (`ops/StyleScope.kt`, escopo de estilo, expande a cada toque),
+  `Ctrl+Shift+C` (copia `EditorState.markdownForCopy()`), `insertParagraph(before)`; modo
+  leitura bloqueia toda edição fora do foco (helper `readOnly` em undo/redo/replace/tabela/
+  colagem; `toggleTask` segue permitido).
+- **core-md:** `CopyAs.kt` (`markdownToHtmlFragment` recorta o `#write` do `exportToHtml`;
+  `markdownToPlainText` por posição na árvore), `LineEndings.kt` (detectar/converter LF/CRLF,
+  `ensureFinalNewline` só quando falta), `Emoji.kt` (588 códigos escritos à mão, renderizados
+  como "special" em `InlineText.kt`), `OutlineCursor.kt` (título atual e índice recolhível).
+- **Android/desktop:** ⋮ com "Copiar como" Markdown/HTML/texto puro e "Inserir parágrafo
+  antes/depois", arquivos recentes (10), final de linha LF/CRLF + "Inserir nova linha no final
+  ao salvar" (preferência só do app), Índices com título atual destacado e recolhível, fonte
+  `12..24` nas Preferências, `Ctrl+F`/`Ctrl+H` focam o campo. Desktop: `Ctrl+Shift+N` abre nova
+  janela no mesmo processo (todas gravam a mesma sessão: a última a salvar vence).
+
 Pendente:
 
-- Atalhos do §7 ainda ausentes: `Ctrl+E` (escopo de estilo), `Ctrl+Shift+C` (copiar como
-  Markdown), `Ctrl+Shift+N` (nova janela no desktop). Desktop sem teste manual dos atalhos
-  (`Ctrl+Tab` pode ser engolido pelo AWT; conferir `=`/`,` em ABNT2).
+- Nada disso foi visto no tablet nem no desktop rodando (inclui modo leitura, fonte e prévia
+  da v0.7.0). No Android, conferir se abrir o ⋮ tira o foco do bloco (aí "Inserir parágrafo"
+  fica desabilitado e "Copiar como" copia o documento todo). Desktop: `Ctrl+Tab` pode ser
+  engolido pelo AWT; conferir `=`/`,` em ABNT2.
 - winget: `scripts/winget-manifest.ps1 -Version X` gera e valida os manifestos de `walterfr.JotMD` a partir do release (sem baixar o MSI); 1ª versão (0.7.1) enviada no PR microsoft/winget-pkgs#498563, as seguintes pelo job `winget` (`winget-releaser`, secret `WINGET_TOKEN`). MSI passa a criar Menu Iniciar + atalho a partir da v0.7.1.
 - Acompanhar aprovação/merge do MR `!59583` no `fdroiddata` (`fdroid/io.github.walterfr.jotmd.yml` → `metadata/io.github.walterfr.jotmd.yml`).
 
