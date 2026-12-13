@@ -175,29 +175,31 @@ fun serialize(blocks: List<Block>): String
 
 ## Roadmap
 
+> Estado detalhado e atual: `AGENTS.md`. Caixas atualizadas em 2026-12-13.
+
 ### F0 — Fundação (2 semanas)
-- [ ] Estrutura Gradle, 3 módulos
-- [ ] `Block`, `DocState`, modelos de dados
-- [ ] Parser básico (jetbrains/markdown)
-- [ ] `serialize()` com testes JVM (invariante de roundtrip)
-- [ ] SAF file picker + open/save
+- [x] Estrutura Gradle, 3 módulos
+- [x] `Block`, `DocState`, modelos de dados
+- [x] Parser básico (jetbrains/markdown)
+- [x] `serialize()` com testes JVM (invariante de roundtrip)
+- [x] SAF file picker + open/save
 
 ### F1 — Leitor (1 semana)
-- [ ] `BlockRenderer` (read-only, sem edição)
-- [ ] Renderização de heading, parágrafo, lista, citação, código
-- [ ] Typora-like styling (tipografia, cores)
+- [x] `BlockRenderer` (read-only, sem edição)
+- [x] Renderização de heading, parágrafo, lista, citação, código
+- [x] Typora-like styling (tipografia, cores)
 
 ### F2 — Source mode (1 semana)
-- [ ] `BasicTextField` em cada bloco
-- [ ] Syntax highlight (Prism4j)
-- [ ] Barra de ferramentas básica
+- [x] `BasicTextField` em cada bloco
+- [x] Syntax highlight (Prism4j)
+- [x] Barra de ferramentas básica
 
 ### F3 — Motor híbrido (2 semanas) ⭐ O coração
-- [ ] `splitAt()`, `mergeWithPrevious()`, `reparse()`
-- [ ] Undo stack com coalescência
-- [ ] Navegação com ↑/↓ entre blocos
-- [ ] Foco e cursor sincronizados
-- [ ] Testes JVM completos das 4 operações
+- [x] `splitAt()`, `mergeWithPrevious()`, `reparse()`
+- [x] Undo stack com coalescência
+- [x] Navegação com ↑/↓ entre blocos
+- [x] Foco e cursor sincronizados
+- [x] Testes JVM completos das 4 operações
 
 ### F4 — Elementos avançados (2 semanas)
 - [x] Tabelas (parsing GFM, renderização com alinhamento)
@@ -206,17 +208,17 @@ fun serialize(blocks: List<Block>): String
 - [x] Code fences com linguagem
 
 ### F5 — Workspace e descoberta (2 semanas)
-- [ ] Pasta raiz, navegação de arquivos
-- [ ] Busca full-text (FTS4)
-- [ ] `[[wikilinks]]` (parsing, navegação)
-- [ ] `#tags` (coleta, filtro)
-- [ ] YAML front matter (exibição em sidebar)
+- [x] Pasta raiz, navegação de arquivos
+- [x] Busca full-text (FTS4)
+- [x] `[[wikilinks]]` (parsing, navegação)
+- [x] `#tags` (coleta, filtro)
+- [x] YAML front matter (exibição em sidebar)
 
 ### F6 — Polish (1 semana)
-- [ ] Temas Typora-like (claro/escuro)
-- [ ] Export para HTML e PDF
-- [ ] Performance em documentos 5k+ linhas
-- [ ] Publicação F-Droid
+- [x] Temas Typora-like (claro/escuro)
+- [x] Export para HTML e PDF
+- [x] Performance em documentos 5k+ linhas
+- [ ] Publicação F-Droid (receita enviada: MR !59583 em fdroiddata, aguardando revisão)
 
 ---
 
@@ -271,13 +273,13 @@ Quebra isso = arquivo do usuário silenciosamente corrompido. **Nunca, nunca dei
 
 ## Checklist de Partida (Android Studio)
 
-- [ ] Criar novo projeto Kotlin, Compose, API 26+ (seu tablet é 12", suporta)
-- [ ] `settings.gradle.kts`: incluir `:core-md`, `:editor`, `:app`
-- [ ] `core-md/build.gradle.kts`: `kotlin { jvm() }` + `jetbrains/markdown`
-- [ ] `editor/build.gradle.kts`: `compose`, `BasicTextField`, Room
-- [ ] `app/build.gradle.kts`: agregador, SAF, DataStore
-- [ ] Criar `core-md/src/test/kotlin/` com primeiros testes de roundtrip
-- [ ] GitHub repo público desde o início (como Jotdown)
+- [x] Criar novo projeto Kotlin, Compose, API 26+ (seu tablet é 12", suporta)
+- [x] `settings.gradle.kts`: incluir `:core-md`, `:editor`, `:app`
+- [x] `core-md/build.gradle.kts`: `kotlin { jvm() }` + `jetbrains/markdown`
+- [x] `editor/build.gradle.kts`: `compose`, `BasicTextField`, Room
+- [x] `app/build.gradle.kts`: agregador, SAF, DataStore
+- [x] Criar `core-md/src/test/kotlin/` com primeiros testes de roundtrip
+- [x] GitHub repo público desde o início (como Jotdown)
 
 ---
 
