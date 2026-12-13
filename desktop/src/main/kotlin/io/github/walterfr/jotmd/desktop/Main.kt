@@ -30,6 +30,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +48,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,15 +85,24 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import io.github.walterfr.jotmd.core.BlockId
+import io.github.walterfr.jotmd.core.LineEnding
 import io.github.walterfr.jotmd.core.OutlineEntry
 import io.github.walterfr.jotmd.core.SelectionStats
+import io.github.walterfr.jotmd.core.convertLineEndings
+import io.github.walterfr.jotmd.core.currentOutlineEntry
+import io.github.walterfr.jotmd.core.detectLineEnding
 import io.github.walterfr.jotmd.core.docRefsOf
 import io.github.walterfr.jotmd.core.docStatsOf
 import io.github.walterfr.jotmd.core.exportToHtml
 import io.github.walterfr.jotmd.core.exportToPdf
 import io.github.walterfr.jotmd.core.findInDocument
 import io.github.walterfr.jotmd.core.isValidSearchRegex
+import io.github.walterfr.jotmd.core.markdownToHtmlFragment
+import io.github.walterfr.jotmd.core.markdownToPlainText
+import io.github.walterfr.jotmd.core.outlineHasChildren
 import io.github.walterfr.jotmd.core.outlineOf
+import io.github.walterfr.jotmd.core.visibleOutlineEntries
 import io.github.walterfr.jotmd.core.selectionStatsOf
 import io.github.walterfr.jotmd.core.writeTextAtomic
 import io.github.walterfr.jotmd.editor.AppLanguage
@@ -157,6 +170,11 @@ private fun isImportableDocArg(path: Path): Boolean {
     return ext in setOf("html", "htm", "xhtml", "docx", "epub")
 }
 
+/**
+ * `Ctrl+Shift+N` abre outra janela no mesmo processo: cada uma tem abas, pasta e sessão
+ * próprias; preferências, recentes e "nova linha no final" são compartilhados. Fechar a
+ * última janela encerra o app.
+ */
 fun main(args: Array<String>) = application {
     val configStore = remember { DesktopConfigStore() }
     val initialSession = remember { configStore.load() }
@@ -165,7 +183,50 @@ fun main(args: Array<String>) = application {
         MdTokens.applyPreferences(prefsState)
         true
     }
+    var recentFiles by remember { mutableStateOf(initialSession.recentFiles) }
+    var insertFinalNewline by remember { mutableStateOf(initialSession.insertFinalNewline) }
+    // A janela 0 recebe a linha de comando e a sessão restaurada; as novas abrem vazias.
+    val windowIds = remember { mutableStateListOf(0) }
+    var nextWindowId by remember { mutableStateOf(1) }
 
+    for (windowId in windowIds) {
+        key(windowId) {
+            JotWindow(
+                args = if (windowId == 0) args else emptyArray(),
+                restoreSession = windowId == 0,
+                configStore = configStore,
+                initialSession = initialSession,
+                prefsState = prefsState,
+                onPrefsStateChange = { prefsState = it },
+                recentFiles = recentFiles,
+                onFileOpened = { recentFiles = pushRecentFile(recentFiles, it) },
+                insertFinalNewline = insertFinalNewline,
+                onInsertFinalNewlineChange = { insertFinalNewline = it },
+                onNewWindow = { windowIds += nextWindowId++ },
+                onClose = {
+                    windowIds -= windowId
+                    if (windowIds.isEmpty()) exitApplication()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun JotWindow(
+    args: Array<String>,
+    restoreSession: Boolean,
+    configStore: DesktopConfigStore,
+    initialSession: DesktopSessionState,
+    prefsState: EditorPrefs,
+    onPrefsStateChange: (EditorPrefs) -> Unit,
+    recentFiles: List<Path>,
+    onFileOpened: (Path) -> Unit,
+    insertFinalNewline: Boolean,
+    onInsertFinalNewlineChange: (Boolean) -> Unit,
+    onNewWindow: () -> Unit,
+    onClose: () -> Unit,
+) {
     val startupState = remember {
         val mgr = DesktopTabManager()
         var initialRootDir: Path? = null
@@ -184,7 +245,7 @@ fun main(args: Array<String>) = application {
                     }
                 }
             }
-        } else if (initialSession.prefs.restoreSession) {
+        } else if (restoreSession && initialSession.prefs.restoreSession) {
             initialRootDir = initialSession.lastRootDir?.takeIf { Files.isDirectory(it) }
             for (p in initialSession.openFiles) {
                 if (Files.isRegularFile(p)) {
@@ -197,14 +258,18 @@ fun main(args: Array<String>) = application {
         }
 
         if (mgr.tabs.isEmpty()) {
-            mgr.newEmptyTab(title = stringsFor(initialSession.prefs.language).untitled)
+            mgr.newEmptyTab(title = stringsFor(prefsState.language).untitled)
         }
-        mgr.tabs.forEach { it.editorState.applyPreferences(initialSession.prefs) }
+        mgr.tabs.forEach { it.editorState.applyPreferences(prefsState) }
         mgr to initialRootDir
     }
 
     val tabManager = startupState.first
+    tabManager.insertFinalNewline = insertFinalNewline
     var rootDir by remember { mutableStateOf(startupState.second) }
+    LaunchedEffect(Unit) {
+        tabManager.tabs.mapNotNull { it.file }.forEach(onFileOpened)
+    }
 
     val scope = rememberCoroutineScope()
     var shortcutAction by remember { mutableStateOf<(DesktopShortcut) -> Boolean>({ false }) }
@@ -229,12 +294,15 @@ fun main(args: Array<String>) = application {
         configStore.drafts.saveDraft(id, tab.title, content)
     }
 
+    // ponytail: com várias janelas, a última a gravar define pasta e abas restauradas; sessão por janela se pedirem.
     fun persistSessionSnapshot() {
         configStore.save(
             DesktopSessionState(
                 prefs = prefsState,
                 lastRootDir = rootDir,
                 openFiles = tabManager.tabs.mapNotNull { it.file },
+                recentFiles = recentFiles,
+                insertFinalNewline = insertFinalNewline,
             ),
         )
     }
@@ -244,7 +312,7 @@ fun main(args: Array<String>) = application {
     }
 
     var sessionInitialized by remember { mutableStateOf(false) }
-    LaunchedEffect(prefsState, rootDir) {
+    LaunchedEffect(prefsState, rootDir, recentFiles, insertFinalNewline) {
         if (!sessionInitialized) {
             sessionInitialized = true
             return@LaunchedEffect
@@ -262,7 +330,7 @@ fun main(args: Array<String>) = application {
                 configStore.drafts.pruneOldDrafts()
             }
             persistSessionSnapshot()
-            exitApplication()
+            onClose()
         },
         title = "JotMD — $dirtyMark${active?.title ?: strings.untitled}",
         icon = remember { loadWindowIcon() },
@@ -283,6 +351,10 @@ fun main(args: Array<String>) = application {
                     }
                     true
                 }
+                DesktopShortcut.NEW_WINDOW -> {
+                    onNewWindow()
+                    true
+                }
                 else -> shortcutAction(shortcut)
             }
         },
@@ -296,7 +368,7 @@ fun main(args: Array<String>) = application {
                     prefs = prefsState,
                     onPrefsChange = { updated ->
                         val normalized = updated.normalized()
-                        prefsState = normalized
+                        onPrefsStateChange(normalized)
                         MdTokens.applyPreferences(normalized)
                         tabManager.tabs.forEach { it.editorState.applyPreferences(normalized) }
                     },
@@ -306,10 +378,15 @@ fun main(args: Array<String>) = application {
                     onPersistSession = ::persistSessionSnapshot,
                     onCycleTheme = {
                         val next = MdTokens.cycleThemePreset()
-                        prefsState = prefsState.copy(themePreset = next)
+                        onPrefsStateChange(prefsState.copy(themePreset = next))
                     },
                     onRegisterShortcut = { shortcutAction = it },
                     onLaunch = { block -> scope.launch { block() } },
+                    recentFiles = recentFiles,
+                    onFileOpened = onFileOpened,
+                    insertFinalNewline = insertFinalNewline,
+                    onInsertFinalNewlineChange = onInsertFinalNewlineChange,
+                    onNewWindow = onNewWindow,
                 )
             }
         }
@@ -319,7 +396,7 @@ fun main(args: Array<String>) = application {
 /** Ações de janela do desktop (menus Arquivo/Editar/Exibir do Typora, DESIGN.md §7). */
 internal enum class DesktopShortcut {
     NEW_TAB, OPEN, SAVE, SAVE_AS, CLOSE_TAB, REOPEN_CLOSED_TAB, NEXT_TAB, PREV_TAB,
-    FIND, QUICK_OPEN, PREFERENCES, TOGGLE_SOURCE, INSERT_TABLE, RICH_PASTE,
+    FIND, REPLACE, QUICK_OPEN, PREFERENCES, NEW_WINDOW, TOGGLE_SOURCE, INSERT_TABLE, RICH_PASTE,
     TOGGLE_SIDEBAR, SIDEBAR_OUTLINE, SIDEBAR_FILES, FOCUS_MODE, TYPEWRITER_MODE, FULLSCREEN,
     ZOOM_IN, ZOOM_OUT, ZOOM_RESET, ESCAPE, READ_MODE,
 }
@@ -353,6 +430,7 @@ internal fun desktopShortcutFor(key: Key, ctrl: Boolean, shift: Boolean, alt: Bo
             Key.Minus, Key.NumPadSubtract -> return DesktopShortcut.ZOOM_OUT
             Key.Zero -> return DesktopShortcut.ZOOM_RESET
             Key.E -> return DesktopShortcut.READ_MODE
+            Key.N -> return DesktopShortcut.NEW_WINDOW
         }
     }
     return when (key) {
@@ -367,8 +445,8 @@ internal fun desktopShortcutFor(key: Key, ctrl: Boolean, shift: Boolean, alt: Bo
                 Key.N -> DesktopShortcut.NEW_TAB
                 Key.O -> DesktopShortcut.OPEN
                 Key.W -> DesktopShortcut.CLOSE_TAB
-                // A barra de busca já traz o campo Substituir.
-                Key.H -> DesktopShortcut.FIND
+                // Mesma barra de busca, com o foco no campo Substituir.
+                Key.H -> DesktopShortcut.REPLACE
                 Key.Comma -> DesktopShortcut.PREFERENCES
                 Key.T -> DesktopShortcut.INSERT_TABLE
                 else -> null
@@ -391,6 +469,11 @@ private fun DesktopShell(
     onCycleTheme: () -> Unit,
     onRegisterShortcut: ((DesktopShortcut) -> Boolean) -> Unit,
     onLaunch: (suspend () -> Unit) -> Unit,
+    recentFiles: List<Path>,
+    onFileOpened: (Path) -> Unit,
+    insertFinalNewline: Boolean,
+    onInsertFinalNewlineChange: (Boolean) -> Unit,
+    onNewWindow: () -> Unit,
 ) {
     val s = LocalJotStrings.current
     val themePreset = prefs.themePreset
@@ -418,8 +501,15 @@ private fun DesktopShell(
     var treeDialog by remember { mutableStateOf<TreeDialogState?>(null) }
     var dialogError by remember { mutableStateOf<String?>(null) }
     var dialogBusy by remember { mutableStateOf(false) }
+    var findFocusNonce by remember { mutableStateOf(0) }
+    var findFocusReplace by remember { mutableStateOf(false) }
     val listStates = remember { mutableMapOf<Long, LazyListState>() }
+    // Títulos recolhidos no "Índices", por aba (índices em outlineOf).
+    val collapsedOutline = remember { mutableStateMapOf<Long, Set<Int>>() }
     val closedFiles = remember { ArrayDeque<Path>() }
+    // Capturados ao abrir o menu ⋮: o popup tira o foco do bloco antes do clique no item.
+    var menuCopySource by remember { mutableStateOf("") }
+    var menuAnchorBlock by remember { mutableStateOf<BlockId?>(null) }
 
     val activeTab = tabManager.activeTab
     val invalidRegex = findRegex && findQuery.isNotEmpty() && !isValidSearchRegex(findQuery)
@@ -491,6 +581,7 @@ private fun DesktopShell(
             showNotice("${s.open}: ${path.fileName}", isError = true)
         } else {
             opened.editorState.applyPreferences(prefs)
+            onFileOpened(path)
             showNotice(null)
             onLaunch { withContext(Dispatchers.IO) { onPersistSession() } }
         }
@@ -500,7 +591,7 @@ private fun DesktopShell(
         val tab = tabManager.activeTab ?: return
         if (tab.file != null && !saveAs) {
             onLaunch {
-                val wrote = withContext(Dispatchers.IO) { saveTabIfChanged(tab) }
+                val wrote = withContext(Dispatchers.IO) { saveTabIfChanged(tab, tabManager.insertFinalNewline) }
                 if (wrote) refreshNonce++
                 if (tab.saveFailed) showNotice(s.saveError, isError = true) else showNotice(null)
             }
@@ -519,6 +610,7 @@ private fun DesktopShell(
                 }
                 if (ok) {
                     refreshNonce++
+                    onFileOpened(chosen)
                     showNotice(null)
                     withContext(Dispatchers.IO) { onPersistSession() }
                 } else {
@@ -599,6 +691,38 @@ private fun DesktopShell(
         }
     }
 
+    // Chamado ao tocar ⋮ (sem tirar o foco do bloco): guarda seleção/bloco para os itens do menu.
+    fun prepareOverflowMenu() {
+        val editor = tabManager.activeTab?.editorState
+        menuCopySource = editor?.let { it.markdownForCopy().ifEmpty { it.text() } }.orEmpty()
+        menuAnchorBlock = editor?.focusedId
+    }
+
+    fun copyAs(format: CopyFormat) {
+        val md = menuCopySource
+        val ok = when (format) {
+            CopyFormat.MARKDOWN -> copyToClipboard(md)
+            CopyFormat.HTML -> markdownToHtmlFragment(md).let { copyToClipboard(it, html = it) }
+            CopyFormat.PLAIN_TEXT -> copyToClipboard(markdownToPlainText(md))
+        }
+        showNotice(if (ok) s.copied else s.exportError, isError = !ok)
+    }
+
+    fun insertParagraph(before: Boolean) {
+        val tab = tabManager.activeTab ?: return
+        val editor = tab.editorState
+        editor.doc.blocks.firstOrNull { it.id == menuAnchorBlock }?.let(editor::focus)
+        if (applyToEditor(tab) { it.insertParagraph(before) }) showNotice(null)
+    }
+
+    // Converte o arquivo inteiro para o outro final de linha; ponytail: recarrega o texto e zera o undo.
+    fun toggleLineEnding() {
+        val editor = tabManager.activeTab?.editorState ?: return
+        val text = editor.text()
+        val target = if (detectLineEnding(text) == LineEnding.CRLF) LineEnding.LF else LineEnding.CRLF
+        editor.load(convertLineEndings(text, target))
+    }
+
     fun triggerOpen() {
         onLaunch {
             val chosen = pickMarkdownFile(ownerWindow, FileDialog.LOAD, rootDir, s)
@@ -620,6 +744,7 @@ private fun DesktopShell(
         val closed = tabManager.close(id, defaultEmptyTitle = s.untitled)
         if (closed) {
             listStates.remove(id)
+            collapsedOutline.remove(id)
             // ponytail: só abas com arquivo voltam no Ctrl+Shift+T; o rascunho é apagado ao fechar.
             closingFile?.let { closedFiles.addLast(it) }
             if (closingDraftId != null) {
@@ -700,9 +825,11 @@ private fun DesktopShell(
             DesktopShortcut.REOPEN_CLOSED_TAB -> openFile(closedFiles.removeLastOrNull() ?: return@onRegisterShortcut false)
             DesktopShortcut.NEXT_TAB -> return@onRegisterShortcut stepTab(1)
             DesktopShortcut.PREV_TAB -> return@onRegisterShortcut stepTab(-1)
-            DesktopShortcut.FIND -> {
+            DesktopShortcut.FIND, DesktopShortcut.REPLACE -> {
                 showQuickOpen = false
                 showFindBar = true
+                findFocusReplace = shortcut == DesktopShortcut.REPLACE
+                findFocusNonce++
             }
             DesktopShortcut.QUICK_OPEN -> {
                 showQuickOpen = !showQuickOpen
@@ -723,7 +850,7 @@ private fun DesktopShell(
             DesktopShortcut.ZOOM_OUT -> setFontSize(prefs.fontSizeSp - 1f)
             DesktopShortcut.ZOOM_RESET -> setFontSize(EditorPrefs().fontSizeSp)
             DesktopShortcut.ESCAPE -> return@onRegisterShortcut dismissTopmost()
-            DesktopShortcut.FULLSCREEN -> return@onRegisterShortcut false // tratado na janela
+            DesktopShortcut.FULLSCREEN, DesktopShortcut.NEW_WINDOW -> return@onRegisterShortcut false // tratados na janela
         }
         true
     }
@@ -743,7 +870,7 @@ private fun DesktopShell(
         val tab = activeTab ?: return@LaunchedEffect
         delay(AUTOSAVE_DELAY_MS)
         if (tab.file != null) {
-            val wrote = withContext(Dispatchers.IO) { saveTabIfChanged(tab) }
+            val wrote = withContext(Dispatchers.IO) { saveTabIfChanged(tab, tabManager.insertFinalNewline) }
             if (wrote) refreshNonce++
         } else if (prefs.restoreSession) {
             withContext(Dispatchers.IO) { onPersistDraft(tab) }
@@ -852,6 +979,14 @@ private fun DesktopShell(
                             onLaunch { listStates[tab.id]?.animateScrollToItem(entry.blockIndex) }
                         }
                     },
+                    outlineListState = activeTab?.let { listStates[it.id] },
+                    collapsedOutline = activeTab?.let { collapsedOutline[it.id] }.orEmpty(),
+                    onToggleOutlineCollapse = { index ->
+                        activeTab?.let { tab ->
+                            val current = collapsedOutline[tab.id].orEmpty()
+                            collapsedOutline[tab.id] = if (index in current) current - index else current + index
+                        }
+                    },
                 )
                 Box(Modifier.fillMaxHeight().width(1.dp).background(MdTokens.tableBorder))
             }
@@ -936,6 +1071,16 @@ private fun DesktopShell(
                     onCycleTheme = onCycleTheme,
                     onOpenPreferences = { showPreferencesModal = true },
                     onOpenAbout = { showAboutModal = true },
+                    overflowMenu = {
+                        DesktopOverflowMenu(
+                            recentFiles = existingRecentFiles(recentFiles),
+                            onPrepare = ::prepareOverflowMenu,
+                            onCopyAs = ::copyAs,
+                            onInsertParagraph = ::insertParagraph,
+                            onOpenRecent = ::openFile,
+                            onNewWindow = onNewWindow,
+                        )
+                    },
                 )
                 if (showFindBar && activeTab != null) {
                     HorizontalDivider(color = MdTokens.tableBorder)
@@ -973,6 +1118,8 @@ private fun DesktopShell(
                                 showNotice(s.replacedCount(1), isError = false)
                             }
                         },
+                        focusNonce = findFocusNonce,
+                        focusReplace = findFocusReplace,
                         onReplaceAll = {
                             if (invalidRegex) {
                                 showNotice(s.invalidRegex, isError = true)
@@ -1027,6 +1174,7 @@ private fun DesktopShell(
                     onToggleFocus = { activeTab?.editorState?.toggleFocusMode() },
                     onToggleTypewriter = { activeTab?.editorState?.toggleTypewriterMode() },
                     onToggleRead = { activeTab?.editorState?.toggleReadMode() },
+                    onToggleLineEnding = ::toggleLineEnding,
                     onShowWordCount = {
                         if (activeTab != null) showWordCountModal = true
                     },
@@ -1073,6 +1221,8 @@ private fun DesktopShell(
             PreferencesModal(
                 prefs = prefs,
                 onPrefsChange = onPrefsChange,
+                insertFinalNewline = insertFinalNewline,
+                onInsertFinalNewlineChange = onInsertFinalNewlineChange,
                 onDismiss = { showPreferencesModal = false },
             )
         }
@@ -1178,6 +1328,9 @@ private fun SidebarPanel(
     onRenameEntry: (DesktopDocEntry) -> Unit,
     onDeleteEntry: (DesktopDocEntry) -> Unit,
     onSelectOutlineEntry: (OutlineEntry) -> Unit,
+    outlineListState: LazyListState?,
+    collapsedOutline: Set<Int>,
+    onToggleOutlineCollapse: (Int) -> Unit,
 ) {
     val s = LocalJotStrings.current
     Column(
@@ -1370,28 +1523,55 @@ private fun SidebarPanel(
                     modifier = Modifier.padding(14.dp),
                 )
             } else {
+                // "Highlight Current Header": bloco focado; sem foco, o primeiro visível na rolagem.
+                val editor = activeTab?.editorState
+                val focusedIndex = editor?.doc?.blocks?.indexOfFirst { it.id == editor.focusedId } ?: -1
+                val blockIndex = if (focusedIndex >= 0) focusedIndex else outlineListState?.firstVisibleItemIndex ?: 0
+                val currentIndex = currentOutlineEntry(outline, blockIndex)
+                val visible = remember(outline, collapsedOutline) { visibleOutlineEntries(outline, collapsedOutline) }
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(outline, key = { "${it.blockId.v}:${it.blockIndex}" }) { entry ->
-                        Text(
-                            text = entry.title,
-                            style = if (entry.level <= 2) {
-                                MaterialTheme.typography.titleSmall
-                            } else {
-                                MaterialTheme.typography.bodyMedium
-                            },
-                            color = MdTokens.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    items(visible, key = { "${outline[it].blockId.v}:${outline[it].blockIndex}" }) { index ->
+                        val entry = outline[index]
+                        val isCurrent = index == currentIndex
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelectOutlineEntry(entry) }
-                                .padding(
-                                    start = (12 + (entry.level - 1).coerceAtLeast(0) * 14).dp,
-                                    top = 7.dp,
-                                    end = 12.dp,
-                                    bottom = 7.dp,
-                                ),
-                        )
+                                .height(IntrinsicSize.Min)
+                                .background(if (isCurrent) MdTokens.activeItemBackground else Color.Transparent)
+                                .clickable { onSelectOutlineEntry(entry) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .background(if (isCurrent) MdTokens.activeItemBorder else Color.Transparent),
+                            )
+                            Spacer(Modifier.width((4 + (entry.level - 1).coerceAtLeast(0) * 14).dp))
+                            Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) {
+                                if (outlineHasChildren(outline, index)) {
+                                    TreeEntryAction(
+                                        label = if (index in collapsedOutline) "▸" else "▾",
+                                        onClick = { onToggleOutlineCollapse(index) },
+                                    )
+                                }
+                            }
+                            Text(
+                                text = entry.title,
+                                style = if (entry.level <= 2) {
+                                    MaterialTheme.typography.titleSmall
+                                } else {
+                                    MaterialTheme.typography.bodyMedium
+                                },
+                                color = MdTokens.text,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else null,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 2.dp, top = 7.dp, end = 12.dp, bottom = 7.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1498,6 +1678,7 @@ private fun HeaderBar(
     onCycleTheme: () -> Unit,
     onOpenPreferences: () -> Unit,
     onOpenAbout: () -> Unit,
+    overflowMenu: @Composable () -> Unit,
 ) {
     val s = LocalJotStrings.current
     Row(
@@ -1536,6 +1717,8 @@ private fun HeaderBar(
                 Text(s.about)
             }
         }
+        // Fora da rolagem horizontal: o ⋮ fica sempre visível.
+        overflowMenu()
 
         notice?.let {
             Text(
@@ -1586,6 +1769,87 @@ private fun HeaderTapButton(
     }
 }
 
+private enum class CopyFormat { MARKDOWN, HTML, PLAIN_TEXT }
+
+/** Menu ⋮: Copiar como, Inserir parágrafo, Arquivos recentes e Nova janela. */
+@Composable
+private fun DesktopOverflowMenu(
+    recentFiles: List<Path>,
+    onPrepare: () -> Unit,
+    onCopyAs: (CopyFormat) -> Unit,
+    onInsertParagraph: (before: Boolean) -> Unit,
+    onOpenRecent: (Path) -> Unit,
+    onNewWindow: () -> Unit,
+) {
+    val s = LocalJotStrings.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        // Toque sem foco: preserva seleção e bloco focado para "Copiar como" (Armadilha 5).
+        HeaderTapButton(label = "⋮") {
+            onPrepare()
+            open = true
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for ((label, format) in listOf(
+                s.copyAsMarkdown to CopyFormat.MARKDOWN,
+                s.copyAsHtml to CopyFormat.HTML,
+                s.copyAsPlainText to CopyFormat.PLAIN_TEXT,
+            )) {
+                DropdownMenuItem(text = { Text(label) }, onClick = {
+                    open = false
+                    onCopyAs(format)
+                })
+            }
+            HorizontalDivider(color = MdTokens.tableBorder)
+            for ((label, before) in listOf(s.insertParagraphBefore to true, s.insertParagraphAfter to false)) {
+                DropdownMenuItem(text = { Text(label) }, onClick = {
+                    open = false
+                    onInsertParagraph(before)
+                })
+            }
+            HorizontalDivider(color = MdTokens.tableBorder)
+            Text(
+                text = s.recentFiles,
+                style = MaterialTheme.typography.labelMedium,
+                color = MdTokens.muted,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+            if (recentFiles.isEmpty()) {
+                DropdownMenuItem(text = { Text(s.noRecentFiles) }, onClick = {}, enabled = false)
+            }
+            for (path in recentFiles) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(path.fileName?.toString() ?: path.toString(), maxLines = 1)
+                            Text(
+                                text = path.parent?.toString().orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MdTokens.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    onClick = {
+                        open = false
+                        onOpenRecent(path)
+                    },
+                )
+            }
+            HorizontalDivider(color = MdTokens.tableBorder)
+            DropdownMenuItem(
+                text = { Text(s.newWindow) },
+                trailingIcon = { Text("Ctrl+Shift+N", style = MaterialTheme.typography.labelSmall, color = MdTokens.muted) },
+                onClick = {
+                    open = false
+                    onNewWindow()
+                },
+            )
+        }
+    }
+}
+
 @Composable
 private fun DesktopNoteFindBar(
     findQuery: String,
@@ -1606,8 +1870,16 @@ private fun DesktopNoteFindBar(
     onReplaceCurrent: () -> Unit,
     onReplaceAll: () -> Unit,
     onClose: () -> Unit,
+    focusNonce: Int,
+    focusReplace: Boolean,
 ) {
     val s = LocalJotStrings.current
+    val findFocus = remember { FocusRequester() }
+    val replaceFocus = remember { FocusRequester() }
+    // Ctrl+F foca a busca; Ctrl+H, o campo Substituir.
+    LaunchedEffect(focusNonce) {
+        if (focusNonce > 0) runCatching { (if (focusReplace) replaceFocus else findFocus).requestFocus() }
+    }
     val counter = if (matchCount == 0) "0/0" else "${matchIndex.coerceIn(0, matchCount - 1) + 1}/$matchCount"
     Column(
         Modifier
@@ -1627,7 +1899,7 @@ private fun DesktopNoteFindBar(
                 placeholder = { Text(s.findInNote) },
                 isError = regexError,
                 singleLine = true,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(findFocus),
             )
             DesktopFindOptionChip(label = "Aa", active = caseSensitive, onClick = onToggleCaseSensitive)
             DesktopFindOptionChip(label = "[ab]", active = wholeWord, onClick = onToggleWholeWord)
@@ -1651,7 +1923,7 @@ private fun DesktopNoteFindBar(
                 onValueChange = onReplaceChange,
                 placeholder = { Text(s.replaceWith) },
                 singleLine = true,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(replaceFocus),
             )
             TextButton(onClick = onReplaceCurrent, enabled = matchCount > 0) { Text(s.replace) }
             TextButton(onClick = onReplaceAll, enabled = findQuery.isNotEmpty() && !regexError) { Text(s.replaceAll) }
@@ -1843,9 +2115,11 @@ private fun DesktopFooterBar(
     onToggleFocus: () -> Unit,
     onToggleTypewriter: () -> Unit,
     onToggleRead: () -> Unit,
+    onToggleLineEnding: () -> Unit,
     onShowWordCount: () -> Unit,
 ) {
     val s = LocalJotStrings.current
+    val onToggleLineEndingState = rememberUpdatedState(onToggleLineEnding)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1884,6 +2158,20 @@ private fun DesktopFooterBar(
         )
         Spacer(Modifier.weight(1f))
         if (activeTab != null) {
+            // Final de linha do arquivo (LF/CRLF); clicar converte para o outro.
+            val lineEnding = remember(activeTab.id, activeTab.editorState.doc) {
+                detectLineEnding(activeTab.editorState.text())
+            }
+            Text(
+                text = lineEnding.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MdTokens.muted,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .pointerInput(Unit) { detectTapGestures(onTap = { onToggleLineEndingState.value() }) }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
             val stats = remember(activeTab.id, activeTab.editorState.doc) {
                 docStatsOf(activeTab.editorState.doc)
             }
@@ -2136,6 +2424,8 @@ private fun AboutModal(onDismiss: () -> Unit) {
 private fun PreferencesModal(
     prefs: EditorPrefs,
     onPrefsChange: (EditorPrefs) -> Unit,
+    insertFinalNewline: Boolean,
+    onInsertFinalNewlineChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val s = LocalJotStrings.current
@@ -2283,11 +2573,12 @@ private fun PreferencesModal(
                             color = MdTokens.muted,
                         )
                     }
+                    // Mesma faixa de EditorPrefs.normalized() e do zoom (Ctrl+Shift+=/-): 12..24 sp.
                     Slider(
-                        value = prefs.fontSizeSp.coerceIn(14f, 22f),
+                        value = prefs.fontSizeSp.coerceIn(12f, 24f),
                         onValueChange = { onPrefsChange(prefs.copy(fontSizeSp = it.roundToInt().toFloat())) },
-                        valueRange = 14f..22f,
-                        steps = 7,
+                        valueRange = 12f..24f,
+                        steps = 11,
                     )
                 }
 
@@ -2359,6 +2650,19 @@ private fun PreferencesModal(
                             )
                         }
                     }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        s.insertFinalNewline,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MdTokens.text,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = insertFinalNewline, onCheckedChange = onInsertFinalNewlineChange)
                 }
 
                 HorizontalDivider(color = MdTokens.tableBorder)

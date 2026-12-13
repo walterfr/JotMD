@@ -559,6 +559,42 @@ class DesktopWorkspaceTest {
     }
 
     @Test
+    fun `recentes ficam no topo, sem duplicata, limitados e persistidos sem os removidos`(@TempDir root: Path) {
+        val files = (1..12).map { i -> root.resolve("n$i.md").also { Files.writeString(it, "#$i\n") } }
+        var recent = emptyList<Path>()
+        for (f in files) recent = pushRecentFile(recent, f)
+        assertEquals(MAX_RECENT_FILES, recent.size)
+        assertEquals(files.last().toAbsolutePath().normalize(), recent.first())
+        // Reabrir um antigo sobe para o topo sem duplicar.
+        recent = pushRecentFile(recent, files[5])
+        assertEquals(files[5].toAbsolutePath().normalize(), recent.first())
+        assertEquals(recent.distinct(), recent)
+
+        Files.delete(files[5])
+        assertFalse(files[5].toAbsolutePath().normalize() in existingRecentFiles(recent))
+
+        val store = DesktopConfigStore(root.resolve("config"))
+        store.save(DesktopSessionState(recentFiles = recent, insertFinalNewline = true))
+        val reloaded = store.load()
+        assertEquals(existingRecentFiles(recent), reloaded.recentFiles)
+        assertTrue(reloaded.insertFinalNewline)
+        assertFalse(DesktopConfigStore(root.resolve("vazio")).load().insertFinalNewline)
+    }
+
+    @Test
+    fun `copyToClipboard oferece HTML e texto puro`() {
+        val clipboard = Clipboard("teste")
+        assertTrue(copyToClipboard("**a**", clipboard = clipboard))
+        assertEquals("**a**", clipboard.getData(DataFlavor.stringFlavor))
+
+        assertTrue(copyToClipboard("<p>a</p>", html = "<p>a</p>", clipboard = clipboard))
+        val contents = clipboard.getContents(null)
+        assertTrue(contents.isDataFlavorSupported(DataFlavor.fragmentHtmlFlavor))
+        assertEquals("<p>a</p>", contents.getTransferData(DataFlavor.allHtmlFlavor))
+        assertEquals("<p>a</p>", contents.getTransferData(DataFlavor.stringFlavor))
+    }
+
+    @Test
     fun `importDesktopFile converte HTML e DOCX ZIP para titulo e Markdown`(@TempDir root: Path) {
         val htmlFile = root.resolve("Guia Rapido.html")
         Files.writeString(

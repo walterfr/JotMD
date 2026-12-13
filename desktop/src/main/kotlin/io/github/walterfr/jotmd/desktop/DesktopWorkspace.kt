@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import io.github.walterfr.jotmd.core.DraftRepository
 import io.github.walterfr.jotmd.core.DraftSnapshot
 import io.github.walterfr.jotmd.core.docIndex
+import io.github.walterfr.jotmd.core.ensureFinalNewline
 import io.github.walterfr.jotmd.core.importDocumentBytes
 import io.github.walterfr.jotmd.core.suggestedMarkdownTitle
 import io.github.walterfr.jotmd.core.tagsOf
@@ -16,7 +17,9 @@ import java.awt.Image
 import java.awt.Toolkit
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
 import java.awt.image.BufferedImage
 import java.awt.image.RenderedImage
 import java.io.IOException
@@ -66,8 +69,10 @@ class DesktopTab(
 /**
  * Grava o texto atual de [tab] em UTF-8 de forma atômica somente se diferir de [DesktopTab.lastSaved].
  * Devolve `true` quando escreveu em disco; marca [DesktopTab.saveFailed] em erro de E/S.
+ * Com [finalNewline] ("Inserir nova linha no final ao salvar"), o disco recebe [ensureFinalNewline];
+ * [DesktopTab.lastSaved] guarda o texto do editor para não regravar a cada autosave.
  */
-fun saveTabIfChanged(tab: DesktopTab): Boolean {
+fun saveTabIfChanged(tab: DesktopTab, finalNewline: Boolean = false): Boolean {
     val path = tab.file ?: run {
         tab.saveFailed = false
         return false
@@ -78,7 +83,7 @@ fun saveTabIfChanged(tab: DesktopTab): Boolean {
         return false
     }
     return try {
-        writeTextAtomic(path, current)
+        writeTextAtomic(path, if (finalNewline) ensureFinalNewline(current) else current)
         tab.lastSaved = current
         tab.saveFailed = false
         true
@@ -94,6 +99,9 @@ class DesktopTabManager {
         private set
     var activeTabId: Long? by mutableStateOf(null)
         private set
+
+    /** Preferência desktop "Inserir nova linha no final ao salvar", aplicada em toda gravação. */
+    var insertFinalNewline: Boolean = false
 
     val activeTab: DesktopTab?
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -183,7 +191,7 @@ class DesktopTabManager {
         if (index < 0) return false
         val tab = tabs[index]
         if (tab.file != null) {
-            saveTabIfChanged(tab)
+            saveTabIfChanged(tab, insertFinalNewline)
             if (tab.saveFailed) return false
         }
         val remaining = tabs.filterNot { it.id == id }
@@ -204,7 +212,7 @@ class DesktopTabManager {
         val normalized = targetPath.toAbsolutePath().normalize()
         val current = tab.editorState.text()
         return try {
-            writeTextAtomic(normalized, current)
+            writeTextAtomic(normalized, if (insertFinalNewline) ensureFinalNewline(current) else current)
             tab.file = normalized
             tab.title = normalized.fileName?.toString() ?: normalized.toString()
             tab.lastSaved = current
@@ -218,7 +226,7 @@ class DesktopTabManager {
 
     fun saveAll(): Boolean {
         for (tab in tabs) {
-            if (tab.file != null) saveTabIfChanged(tab)
+            if (tab.file != null) saveTabIfChanged(tab, insertFinalNewline)
         }
         return tabs.none { it.saveFailed }
     }
@@ -1040,16 +1048,68 @@ private fun readHtmlFromTransferable(contents: Transferable): String? {
     return null
 }
 
+/** HTML com fallback de texto: apps ricos colam formatado, editores de texto recebem [plain]. */
+private class HtmlSelection(private val html: String, private val plain: String) : Transferable {
+    private val flavors = arrayOf(
+        DataFlavor.allHtmlFlavor,
+        DataFlavor.fragmentHtmlFlavor,
+        DataFlavor.selectionHtmlFlavor,
+        DataFlavor.stringFlavor,
+    )
+
+    override fun getTransferDataFlavors(): Array<DataFlavor> = flavors.clone()
+
+    override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = flavors.any { it == flavor }
+
+    override fun getTransferData(flavor: DataFlavor): Any = when {
+        flavor == DataFlavor.stringFlavor -> plain
+        isDataFlavorSupported(flavor) -> html
+        else -> throw UnsupportedFlavorException(flavor)
+    }
+}
+
+/**
+ * "Copiar como": põe [text] na área de transferência; com [html], oferece também `text/html`
+ * (e [text] como texto puro). Devolve `false` se o sistema recusar a área de transferência.
+ */
+fun copyToClipboard(
+    text: String,
+    html: String? = null,
+    clipboard: Clipboard = Toolkit.getDefaultToolkit().systemClipboard,
+): Boolean = runCatching {
+    clipboard.setContents(if (html != null) HtmlSelection(html, text) else StringSelection(text), null)
+}.isSuccess
+
+/** Limite de "Arquivos recentes", como no Typora. */
+const val MAX_RECENT_FILES = 10
+
+/** Coloca [path] no topo dos recentes, sem duplicar e limitado a [limit]. */
+fun pushRecentFile(recent: List<Path>, path: Path, limit: Int = MAX_RECENT_FILES): List<Path> {
+    val norm = path.toAbsolutePath().normalize()
+    return (listOf(norm) + recent.map { it.toAbsolutePath().normalize() }.filter { it != norm })
+        .distinct()
+        .take(limit)
+}
+
+/** Recentes que ainda existem em disco, na mesma ordem. */
+fun existingRecentFiles(recent: List<Path>): List<Path> = recent.filter { Files.isRegularFile(it) }
+
 private const val MAX_IMPORT_FILE_BYTES = 16L * 1024L * 1024L
 private const val KEY_LAST_ROOT_DIR = "lastRootDir"
 private const val KEY_OPEN_FILES = "openFiles"
 private const val KEY_OPEN_FILE_PREFIX = "openFile."
+private const val KEY_RECENT_FILES = "recentFiles"
+
+// Chave só do desktop: fica fora de EditorPrefs (compartilhado com o Android).
+private const val KEY_FINAL_NEWLINE = "desktop.insertFinalNewline"
 
 /** Estado persistido da sessão desktop: preferências do editor, última pasta e abas com arquivo. */
 data class DesktopSessionState(
     val prefs: EditorPrefs = EditorPrefs(),
     val lastRootDir: Path? = null,
     val openFiles: List<Path> = emptyList(),
+    val recentFiles: List<Path> = emptyList(),
+    val insertFinalNewline: Boolean = false,
 )
 
 /** Diretório de configuração padrão do JotMD no sistema operacional (`%APPDATA%\JotMD` no Windows). */
@@ -1103,10 +1163,21 @@ class DesktopConfigStore(private val baseDir: Path = defaultJotMdConfigDir()) {
                 .filter { Files.isRegularFile(it) }
                 .distinct()
 
+            val recentFiles = map[KEY_RECENT_FILES]
+                ?.split('\n')
+                ?.mapNotNull { raw -> raw.trim().takeIf { it.isNotEmpty() } }
+                ?.mapNotNull { raw -> runCatching { Path.of(raw).toAbsolutePath().normalize() }.getOrNull() }
+                ?.let(::existingRecentFiles)
+                ?.distinct()
+                ?.take(MAX_RECENT_FILES)
+                .orEmpty()
+
             DesktopSessionState(
                 prefs = prefs,
                 lastRootDir = lastRootDir,
                 openFiles = openFiles,
+                recentFiles = recentFiles,
+                insertFinalNewline = map[KEY_FINAL_NEWLINE]?.trim() == "true",
             )
         } catch (_: Exception) {
             DesktopSessionState()
@@ -1131,6 +1202,11 @@ class DesktopConfigStore(private val baseDir: Path = defaultJotMdConfigDir()) {
         if (validOpenFiles.isNotEmpty()) {
             props.setProperty(KEY_OPEN_FILES, validOpenFiles.joinToString("\n") { it.toString() })
         }
+        val recent = existingRecentFiles(state.recentFiles).take(MAX_RECENT_FILES)
+        if (recent.isNotEmpty()) {
+            props.setProperty(KEY_RECENT_FILES, recent.joinToString("\n") { it.toString() })
+        }
+        props.setProperty(KEY_FINAL_NEWLINE, state.insertFinalNewline.toString())
 
         val writer = StringWriter()
         props.store(writer, "JotMD Desktop Preferences")
