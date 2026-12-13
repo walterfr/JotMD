@@ -6,11 +6,22 @@ enum class LineEnding(val label: String, val sequence: String) {
     CRLF("CRLF", "\r\n"),
 }
 
-/** Final de linha predominante em [text]; LF quando não há quebra. CONTRATO. */
-fun detectLineEnding(text: String): LineEnding = if (text.contains("\r\n")) LineEnding.CRLF else LineEnding.LF
+private val ANY_NEWLINE = Regex("\r\n|\r|\n")
 
-/** Converte todas as quebras de [text] para [to]. CONTRATO. */
-fun convertLineEndings(text: String, to: LineEnding): String = text
+/** Final de linha predominante em [text] (`\r\n` contra `\n` solto); empate ou nenhuma quebra = LF. */
+fun detectLineEnding(text: String): LineEnding {
+    val crlf = Regex("\r\n").findAll(text).count()
+    val lf = text.count { it == '\n' } - crlf
+    return if (crlf > lf) LineEnding.CRLF else LineEnding.LF
+}
 
-/** "Insert Final New Line On Save": garante exatamente uma quebra no fim (no estilo de [text]). CONTRATO. */
-fun ensureFinalNewline(text: String): String = text
+/** Converte toda quebra (`\r\n`, `\r` solto e `\n`) de [text] para [to]. BOM e resto intactos. */
+fun convertLineEndings(text: String, to: LineEnding): String = text.replace(ANY_NEWLINE, to.sequence)
+
+/**
+ * "Insert Final New Line On Save": acrescenta uma quebra (no estilo de [text]) só
+ * quando falta. Texto vazio ou que já termina em quebra fica como está — o Typora não apara.
+ */
+fun ensureFinalNewline(text: String): String =
+    if (text.isEmpty() || text.endsWith('\n') || text.endsWith('\r')) text
+    else text + detectLineEnding(text).sequence
