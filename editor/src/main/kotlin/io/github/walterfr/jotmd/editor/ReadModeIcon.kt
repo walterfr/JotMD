@@ -14,7 +14,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Ícone vetorial em formato de olho para alternar o modo leitura sem dependências extras.
- * Contorno + pupila vazada em edição; pupila preenchida quando o modo leitura está ativo.
+ * Olho arredondado (curvas cúbicas, pontas suaves, grade 24x24); pupila vazada em edição,
+ * preenchida quando o modo leitura está ativo.
  */
 @Composable
 fun ReadModeIcon(
@@ -23,13 +24,18 @@ fun ReadModeIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
+        val s = minOf(size.width, size.height) / 24f
+        val ox = (size.width - 24f * s) / 2f
+        val oy = (size.height - 24f * s) / 2f
+        fun x(v: Float) = ox + v * s
+        fun y(v: Float) = oy + v * s
         val strokePx = 1.75.dp.toPx()
         val eyePath = Path().apply {
-            moveTo(w * 0.08f, h * 0.50f)
-            quadraticTo(w * 0.50f, h * 0.14f, w * 0.92f, h * 0.50f)
-            quadraticTo(w * 0.50f, h * 0.86f, w * 0.08f, h * 0.50f)
+            moveTo(x(1.5f), y(12f))
+            cubicTo(x(3.2f), y(7.6f), x(7.3f), y(5f), x(12f), y(5f))
+            cubicTo(x(16.7f), y(5f), x(20.8f), y(7.6f), x(22.5f), y(12f))
+            cubicTo(x(20.8f), y(16.4f), x(16.7f), y(19f), x(12f), y(19f))
+            cubicTo(x(7.3f), y(19f), x(3.2f), y(16.4f), x(1.5f), y(12f))
             close()
         }
         drawPath(
@@ -37,21 +43,11 @@ fun ReadModeIcon(
             color = tint,
             style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
-        val center = Offset(w * 0.50f, h * 0.50f)
+        val center = Offset(x(12f), y(12f))
         if (isReadMode) {
-            drawCircle(
-                color = tint,
-                radius = h * 0.17f,
-                center = center,
-                style = Fill,
-            )
+            drawCircle(color = tint, radius = 3.6f * s, center = center, style = Fill)
         } else {
-            drawCircle(
-                color = tint,
-                radius = h * 0.16f,
-                center = center,
-                style = Stroke(width = strokePx * 0.9f),
-            )
+            drawCircle(color = tint, radius = 3.3f * s, center = center, style = Stroke(width = strokePx))
         }
     }
 }
