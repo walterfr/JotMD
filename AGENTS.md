@@ -205,10 +205,11 @@ Concluído em `v0.7.0` (`versionCode 13`) e `v0.7.1` (`versionCode 14`, atalhos 
   zoom `Ctrl+Shift+=/-/0`. Android também trata em `Activity.dispatchKeyEvent` (sem bloco
   focado a tecla não passa pelos modificadores do Compose). Verificado no tablet.
 - **Ideias do Markdown Mono (APK de referência, só comportamento):** modo leitura
-  (`EditorState.isReadMode`/`toggleReadMode`, `Ctrl+Shift+E`, chip "Ler/Editar"/botão no
-  rodapé; guarda única no setter de `focusedId`), fonte do texto (`BodyFont`
-  THEME/SANS/SERIF/MONO em `EditorPrefs`, `MdTokens.bodyFontFamily` aplicado em `bodyStyle`;
-  famílias do sistema, nada empacotado) e prévia nas Preferências (`PrefsPreview`).
+  (`EditorState.isReadMode`/`toggleReadMode`, `Ctrl+Shift+E`, botão em formato de olho
+  `ReadModeIcon` na barra superior Android e no rodapé Desktop; guarda única no setter
+  de `focusedId`), fonte do texto (`BodyFont` THEME/SANS/SERIF/MONO em `EditorPrefs`,
+  `MdTokens.bodyFontFamily` aplicado em `bodyStyle`; famílias do sistema, nada empacotado)
+  e prévia nas Preferências (`PrefsPreview`).
 - **itch.io:** job `itch` no `release.yml` faz `butler push` para `walterfr/jotmd`
   (canais `android`, `windows`, `windows-installer`) quando o secret `BUTLER_API_KEY` existe;
   texto e configuração da página em `docs/itch-page.md`.
@@ -226,15 +227,24 @@ No `main`, ainda sem versão (2026-12-13):
 - **Android/desktop:** ⋮ com "Copiar como" Markdown/HTML/texto puro e "Inserir parágrafo
   antes/depois", arquivos recentes (10), final de linha LF/CRLF + "Inserir nova linha no final
   ao salvar" (preferência só do app), Índices com título atual destacado e recolhível, fonte
-  `12..24` nas Preferências, `Ctrl+F`/`Ctrl+H` focam o campo. Desktop: `Ctrl+Shift+N` abre nova
-  janela no mesmo processo (todas gravam a mesma sessão: a última a salvar vence).
+  `12..24` nas Preferências, `Ctrl+F`/`Ctrl+H` focam o campo, ícone vetorial de olho
+  (`editor/ReadModeIcon.kt`) para o modo leitura. Desktop: `Ctrl+Shift+N` abre nova janela no
+  mesmo processo (todas gravam a mesma sessão: a última a salvar vence).
+
+Validado no tablet (`TB361FU`, Android 16 via `adb`) e no Desktop Windows (ABNT/ABNT2):
+
+- **Tablet:** emoji `:rocket:`/`:smile:`/`:heart:`, menu `⋮` preserva foco (`Copiar como Markdown`
+  copia só o bloco focado; `Inserir parágrafo antes` fica habilitado e insere bloco acima),
+  modo leitura (`ReadModeIcon` olho vazado↔preenchido) bloqueia edição mantendo checkbox clicável,
+  Preferências (`BodyFont` + prévia + `12..24` + nova linha ao salvar), Índices (destaque e
+  recolhimento) e `Ctrl+F` focado no campo.
+- **Desktop:** `:emoji:`, botão `👁 Ler` no rodapé, `Ctrl+Tab`/`Ctrl+Shift+Tab` alternando abas
+  (AWT não engoliu), `Ctrl+=` (`VK_OEM_PLUS`) e `Ctrl+,` (`VK_OEM_COMMA`) funcionando em ABNT2.
 
 Pendente:
 
-- Nada disso foi visto no tablet nem no desktop rodando (inclui modo leitura, fonte e prévia
-  da v0.7.0). No Android, conferir se abrir o ⋮ tira o foco do bloco (aí "Inserir parágrafo"
-  fica desabilitado e "Copiar como" copia o documento todo). Desktop: `Ctrl+Tab` pode ser
-  engolido pelo AWT; conferir `=`/`,` em ABNT2.
+- Conferir no aparelho/desktop apenas `Ctrl+Shift+N`, `Ctrl+H` e `Ctrl+E` (não exercitados no
+  roteiro de validação acima) antes de fechar a próxima tag (`v0.8.0`).
 - winget: `scripts/winget-manifest.ps1 -Version X` gera e valida os manifestos de `walterfr.JotMD` a partir do release (sem baixar o MSI); 1ª versão (0.7.1) enviada no PR microsoft/winget-pkgs#498563, as seguintes pelo job `winget` (`winget-releaser`, secret `WINGET_TOKEN`). MSI passa a criar Menu Iniciar + atalho a partir da v0.7.1.
 - Acompanhar aprovação/merge do MR `!59583` no `fdroiddata` (`fdroid/io.github.walterfr.jotmd.yml` → `metadata/io.github.walterfr.jotmd.yml`).
 

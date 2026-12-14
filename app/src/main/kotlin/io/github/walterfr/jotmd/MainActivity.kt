@@ -97,6 +97,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import io.github.walterfr.jotmd.core.DraftRepository
 import io.github.walterfr.jotmd.core.docRefsOf
 import io.github.walterfr.jotmd.core.docStatsOf
@@ -129,6 +133,7 @@ import io.github.walterfr.jotmd.editor.MdThemePreset
 import io.github.walterfr.jotmd.editor.MdTokens
 import io.github.walterfr.jotmd.editor.NewsprintMdPalette
 import io.github.walterfr.jotmd.editor.PixyllMdPalette
+import io.github.walterfr.jotmd.editor.ReadModeIcon
 import io.github.walterfr.jotmd.editor.TAG_URI
 import io.github.walterfr.jotmd.editor.WIKI_URI
 import io.github.walterfr.jotmd.editor.WhiteyMdPalette
@@ -1416,11 +1421,21 @@ private fun EditorHostScreen(
                             active = activeTab.editorState.isFocusMode,
                             onClick = { activeTab.editorState.toggleFocusMode() },
                         )
-                        ModeToggleChip(
-                            label = if (activeTab.editorState.isReadMode) s.editMode else s.readMode,
-                            active = activeTab.editorState.isReadMode,
+                        val reading = activeTab.editorState.isReadMode
+                        ModeChip(
+                            active = reading,
                             onClick = { toggleReadMode() },
-                        )
+                            modifier = Modifier.semantics {
+                                contentDescription = if (reading) s.editMode else s.readMode
+                                role = Role.Button
+                            },
+                        ) { fg ->
+                            ReadModeIcon(
+                                isReadMode = reading,
+                                tint = fg,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                         ModeToggleChip(
                             label = s.smartPaste,
                             active = false,
@@ -2463,12 +2478,30 @@ private fun ModeToggleChip(
     active: Boolean,
     onClick: () -> Unit,
 ) {
+    ModeChip(active = active, onClick = onClick) { fg ->
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            color = fg,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ModeChip(
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (Color) -> Unit,
+) {
     val currentOnClick = rememberUpdatedState(onClick)
     val shape = RoundedCornerShape(6.dp)
     val bg = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     val fg = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.primary
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(shape)
             .background(bg)
             .then(
@@ -2480,13 +2513,7 @@ private fun ModeToggleChip(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            color = fg,
-            maxLines = 1,
-        )
+        content(fg)
     }
 }
 

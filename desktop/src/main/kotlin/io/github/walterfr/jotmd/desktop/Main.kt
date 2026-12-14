@@ -122,6 +122,7 @@ import io.github.walterfr.jotmd.editor.MdTokens
 import io.github.walterfr.jotmd.editor.NewsprintMdPalette
 import io.github.walterfr.jotmd.editor.PixyllMdPalette
 import io.github.walterfr.jotmd.editor.PrefsPreview
+import io.github.walterfr.jotmd.editor.ReadModeIcon
 import io.github.walterfr.jotmd.editor.TAG_URI
 import io.github.walterfr.jotmd.editor.WIKI_URI
 import io.github.walterfr.jotmd.editor.WhiteyMdPalette
@@ -2155,6 +2156,13 @@ private fun DesktopFooterBar(
             label = if (reading) s.editMode else s.readMode,
             active = reading,
             onClick = onToggleRead,
+            leadingIcon = { tint ->
+                ReadModeIcon(
+                    isReadMode = reading,
+                    tint = tint,
+                    modifier = Modifier.size(15.dp),
+                )
+            },
         )
         Spacer(Modifier.weight(1f))
         if (activeTab != null) {
@@ -2717,6 +2725,7 @@ private fun FooterToggleButton(
     label: String,
     active: Boolean,
     onClick: () -> Unit,
+    leadingIcon: (@Composable (Color) -> Unit)? = null,
 ) {
     val currentOnClick = rememberUpdatedState(onClick)
     val shape = RoundedCornerShape(4.dp)
@@ -2731,13 +2740,19 @@ private fun FooterToggleButton(
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            color = fg,
-            maxLines = 1,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (leadingIcon != null) leadingIcon(fg)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                color = fg,
+                maxLines = 1,
+            )
+        }
     }
 }
 
