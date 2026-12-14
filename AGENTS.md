@@ -214,7 +214,7 @@ Concluído em `v0.7.0` (`versionCode 13`) e `v0.7.1` (`versionCode 14`, atalhos 
   (canais `android`, `windows`, `windows-installer`) quando o secret `BUTLER_API_KEY` existe;
   texto e configuração da página em `docs/itch-page.md`.
 
-No `main`, ainda sem versão (2026-12-13):
+Concluído em `v0.8.0` (`versionCode 15`):
 
 - **Editor:** `Ctrl+E` (`ops/StyleScope.kt`, escopo de estilo, expande a cada toque),
   `Ctrl+Shift+C` (copia `EditorState.markdownForCopy()`), `insertParagraph(before)`; modo
@@ -243,8 +243,6 @@ Validado no tablet (`TB361FU`, Android 16 via `adb`) e no Desktop Windows (ABNT/
 
 Pendente:
 
-- Conferir no aparelho/desktop apenas `Ctrl+Shift+N`, `Ctrl+H` e `Ctrl+E` (não exercitados no
-  roteiro de validação acima) antes de fechar a próxima tag (`v0.8.0`).
 - winget: `scripts/winget-manifest.ps1 -Version X` gera e valida os manifestos de `walterfr.JotMD` a partir do release (sem baixar o MSI); 1ª versão (0.7.1) enviada no PR microsoft/winget-pkgs#498563, as seguintes pelo job `winget` (`winget-releaser`, secret `WINGET_TOKEN`). MSI passa a criar Menu Iniciar + atalho a partir da v0.7.1.
 - Acompanhar aprovação/merge do MR `!59583` no `fdroiddata` (`fdroid/io.github.walterfr.jotmd.yml` → `metadata/io.github.walterfr.jotmd.yml`).
 

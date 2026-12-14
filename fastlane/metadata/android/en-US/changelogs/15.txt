@@ -1,0 +1,3 @@
+- Copy as Markdown, HTML, or plain text, and insert paragraph before/after from the ⋮ menu.
+- Recent files, LF/CRLF line ending toggle, and ensure final newline on save preference.
+- Shortcode emojis (:rocket:, :smile:), collapsible Outline with active section highlight, Ctrl+E, and eye icon for Read Mode.

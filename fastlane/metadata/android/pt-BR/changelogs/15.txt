@@ -1,0 +1,3 @@
+- Copiar como Markdown, HTML ou texto puro e inserir parágrafo antes/depois no menu ⋮.
+- Arquivos recentes, conversão LF/CRLF e opção de nova linha no final ao salvar.
+- Emojis por código (:rocket:, :smile:), Índices com seção atual destacada e recolhível, Ctrl+E e ícone de olho para o modo leitura.
