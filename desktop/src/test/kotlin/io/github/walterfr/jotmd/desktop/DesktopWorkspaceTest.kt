@@ -2,6 +2,8 @@ package io.github.walterfr.jotmd.desktop
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import io.github.walterfr.jotmd.core.ScrollPositionStore
+import io.github.walterfr.jotmd.core.contentFingerprint
 import io.github.walterfr.jotmd.editor.AppLanguage
 import io.github.walterfr.jotmd.editor.EditorPrefs
 import io.github.walterfr.jotmd.editor.MdThemePreset
@@ -17,6 +19,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
@@ -661,5 +664,97 @@ class DesktopWorkspaceTest {
             ),
             resolved,
         )
+    }
+
+    @Test
+    fun `DesktopConfigStore faz roundtrip de favorites e scrollPositions`(@TempDir root: Path) {
+        val store = DesktopConfigStore(root.resolve("config"))
+        val scrollStore = ScrollPositionStore().apply {
+            save("C:/notas/a.md", 12, 48, contentFingerprint("alpha"))
+            save("C:/notas/b.md", 3, 0, contentFingerprint("beta"))
+        }
+        val favorites = linkedSetOf("C:/notas/a.md", "C:/notas/sub/c.md")
+
+        store.save(
+            DesktopSessionState(
+                favorites = favorites,
+                scrollPositions = scrollStore.serialize(),
+            ),
+        )
+
+        val reloaded = store.load()
+        assertEquals(favorites, reloaded.favorites)
+
+        val restoredScroll = ScrollPositionStore.parse(reloaded.scrollPositions)
+        val posA = assertNotNull(restoredScroll.restore("C:/notas/a.md", contentFingerprint("alpha")))
+        assertEquals(12, posA.blockIndex)
+        assertEquals(48, posA.scrollOffsetPx)
+        assertNull(restoredScroll.restore("C:/notas/b.md", contentFingerprint("modified")))
+    }
+
+    @Test
+    fun `openOrCreateDailyNote cria YYYY-MM-DD md dentro de rootDir sem sobrescrever existente`(@TempDir root: Path) {
+        val date = LocalDate.of(2026, 12, 25)
+        val created = openOrCreateDailyNote(root, date)
+
+        assertEquals(root.toAbsolutePath().normalize().resolve("2026-12-25.md"), created)
+        assertTrue(Files.isRegularFile(created))
+        assertEquals("# 2026-12-25\n\n", Files.readString(created, StandardCharsets.UTF_8))
+
+        Files.writeString(created, "# Personalizado\n", StandardCharsets.UTF_8)
+        val reopened = openOrCreateDailyNote(root, date)
+        assertEquals(created, reopened)
+        assertEquals("# Personalizado\n", Files.readString(reopened, StandardCharsets.UTF_8))
+    }
+
+    @Test
+    fun `listDesktopTemplates lista apenas markdown dentro de Templates e nao falha quando ausente`(@TempDir root: Path) {
+        assertEquals(emptyList(), listDesktopTemplates(root))
+
+        val templatesDir = Files.createDirectories(root.resolve("Templates"))
+        Files.writeString(templatesDir.resolve("Reuniao.md"), "# {{title}}\n", StandardCharsets.UTF_8)
+        Files.writeString(templatesDir.resolve("Projeto.markdown"), "# {{date}}\n", StandardCharsets.UTF_8)
+        Files.writeString(templatesDir.resolve("ignorado.txt"), "txt", StandardCharsets.UTF_8)
+        Files.writeString(templatesDir.resolve(".oculto.md"), "oculto", StandardCharsets.UTF_8)
+        Files.createDirectories(templatesDir.resolve("sub"))
+        Files.writeString(templatesDir.resolve("sub/Check.md"), "- [ ] item\n", StandardCharsets.UTF_8)
+
+        val templates = listDesktopTemplates(root)
+        assertEquals(
+            listOf("Check.md", "Projeto.markdown", "Reuniao.md"),
+            templates.map { it.fileName.toString() },
+        )
+        assertTrue(templates.all { it.startsWith(templatesDir.toAbsolutePath().normalize()) })
+    }
+
+    @Test
+    fun `searchDesktopWorkspace usa buffer nao salvo em vez do disco e inclui rascunho sem arquivo`(@TempDir root: Path) {
+        val openFile = root.resolve("aberta.md")
+        val diskOnlyFile = root.resolve("disco.md")
+        Files.writeString(openFile, "conteudo antigo em disco\n", StandardCharsets.UTF_8)
+        Files.writeString(diskOnlyFile, "palavra chave no disco\n", StandardCharsets.UTF_8)
+
+        val manager = DesktopTabManager()
+        val tab = assertNotNull(manager.openOrFocus(openFile))
+        tab.editorState.focus(tab.editorState.doc.blocks.first())
+        tab.editorState.edit(TextFieldValue("buffer editado com termoSecreto", TextRange(31)))
+
+        val draft = manager.newEmptyTab("Rascunho Livre")
+        draft.editorState.focusOrCreateBlock()
+        draft.editorState.edit(TextFieldValue("anotacao com termoSecreto aqui", TextRange(30)))
+
+        // Termo removido em memória não deve aparecer via conteúdo antigo em disco.
+        assertTrue(searchDesktopWorkspace(root, manager.tabs, "antigo").isEmpty())
+
+        // Termo presente nos buffers não salvos (com arquivo e sem arquivo) deve aparecer sem duplicatas.
+        val bufferHits = searchDesktopWorkspace(root, manager.tabs, "termoSecreto")
+        assertEquals(2, bufferHits.size)
+        assertEquals(setOf("aberta.md", "Rascunho Livre"), bufferHits.map { it.name }.toSet())
+        val draftHit = assertNotNull(bufferHits.firstOrNull { it.name == "Rascunho Livre" })
+        assertEquals(draft.id, draftHit.tabId)
+
+        // Arquivo fechado em disco continua sendo encontrado normalmente.
+        val diskHits = searchDesktopWorkspace(root, manager.tabs, "chave")
+        assertEquals(listOf("disco.md"), diskHits.map { it.name })
     }
 }

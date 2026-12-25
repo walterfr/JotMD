@@ -88,12 +88,16 @@ import androidx.compose.ui.window.rememberWindowState
 import io.github.walterfr.jotmd.core.BlockId
 import io.github.walterfr.jotmd.core.LineEnding
 import io.github.walterfr.jotmd.core.OutlineEntry
+import io.github.walterfr.jotmd.core.ScrollPositionStore
 import io.github.walterfr.jotmd.core.SelectionStats
+import io.github.walterfr.jotmd.core.contentFingerprint
 import io.github.walterfr.jotmd.core.convertLineEndings
 import io.github.walterfr.jotmd.core.currentOutlineEntry
 import io.github.walterfr.jotmd.core.detectLineEnding
+import io.github.walterfr.jotmd.core.docIndex
 import io.github.walterfr.jotmd.core.docRefsOf
 import io.github.walterfr.jotmd.core.docStatsOf
+import io.github.walterfr.jotmd.core.expandTemplate
 import io.github.walterfr.jotmd.core.exportToHtml
 import io.github.walterfr.jotmd.core.exportToPdf
 import io.github.walterfr.jotmd.core.findInDocument
@@ -104,6 +108,8 @@ import io.github.walterfr.jotmd.core.outlineHasChildren
 import io.github.walterfr.jotmd.core.outlineOf
 import io.github.walterfr.jotmd.core.visibleOutlineEntries
 import io.github.walterfr.jotmd.core.selectionStatsOf
+import io.github.walterfr.jotmd.core.tagsOf
+import io.github.walterfr.jotmd.core.toggleFavorite
 import io.github.walterfr.jotmd.core.writeTextAtomic
 import io.github.walterfr.jotmd.editor.AppLanguage
 import io.github.walterfr.jotmd.editor.BodyFont
@@ -141,6 +147,7 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
 import javax.swing.UIManager
@@ -186,6 +193,9 @@ fun main(args: Array<String>) = application {
     }
     var recentFiles by remember { mutableStateOf(initialSession.recentFiles) }
     var insertFinalNewline by remember { mutableStateOf(initialSession.insertFinalNewline) }
+    var favorites by remember { mutableStateOf(initialSession.favorites) }
+    val scrollStore = remember { ScrollPositionStore.parse(initialSession.scrollPositions) }
+    var scrollVersion by remember { mutableStateOf(0) }
     // A janela 0 recebe a linha de comando e a sessão restaurada; as novas abrem vazias.
     val windowIds = remember { mutableStateListOf(0) }
     var nextWindowId by remember { mutableStateOf(1) }
@@ -203,6 +213,12 @@ fun main(args: Array<String>) = application {
                 onFileOpened = { recentFiles = pushRecentFile(recentFiles, it) },
                 insertFinalNewline = insertFinalNewline,
                 onInsertFinalNewlineChange = { insertFinalNewline = it },
+                favorites = favorites,
+                onToggleFavorite = { key -> favorites = toggleFavorite(favorites, key) },
+                onFavoritesChange = { favorites = it },
+                scrollStore = scrollStore,
+                scrollVersion = scrollVersion,
+                onScrollChanged = { scrollVersion++ },
                 onNewWindow = { windowIds += nextWindowId++ },
                 onClose = {
                     windowIds -= windowId
@@ -225,6 +241,12 @@ private fun JotWindow(
     onFileOpened: (Path) -> Unit,
     insertFinalNewline: Boolean,
     onInsertFinalNewlineChange: (Boolean) -> Unit,
+    favorites: Set<String>,
+    onToggleFavorite: (String) -> Unit,
+    onFavoritesChange: (Set<String>) -> Unit,
+    scrollStore: ScrollPositionStore,
+    scrollVersion: Int,
+    onScrollChanged: () -> Unit,
     onNewWindow: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -295,17 +317,34 @@ private fun JotWindow(
         configStore.drafts.saveDraft(id, tab.title, content)
     }
 
-    // ponytail: com várias janelas, a última a gravar define pasta e abas restauradas; sessão por janela se pedirem.
-    fun persistSessionSnapshot() {
-        configStore.save(
-            DesktopSessionState(
-                prefs = prefsState,
-                lastRootDir = rootDir,
-                openFiles = tabManager.tabs.mapNotNull { it.file },
-                recentFiles = recentFiles,
-                insertFinalNewline = insertFinalNewline,
-            ),
+    val listStates = remember { mutableMapOf<Long, LazyListState>() }
+
+    fun saveTabScrollPosition(tab: DesktopTab?) {
+        val path = tab?.file?.toAbsolutePath()?.normalize()?.toString() ?: return
+        val listState = listStates[tab.id] ?: return
+        val text = tab.editorState.text()
+        scrollStore.save(
+            key = path,
+            blockIndex = listState.firstVisibleItemIndex,
+            scrollOffsetPx = listState.firstVisibleItemScrollOffset,
+            contentHash = contentFingerprint(text),
         )
+        onScrollChanged()
+    }
+
+    // ponytail: com várias janelas, a última a gravar define pasta e abas restauradas; sessão por janela se pedirem.
+    fun captureSessionSnapshot(): DesktopSessionState = DesktopSessionState(
+        prefs = prefsState,
+        lastRootDir = rootDir,
+        openFiles = tabManager.tabs.mapNotNull { it.file },
+        recentFiles = recentFiles,
+        insertFinalNewline = insertFinalNewline,
+        favorites = favorites,
+        scrollPositions = scrollStore.serialize(),
+    )
+
+    fun persistSessionSnapshot() {
+        configStore.save(captureSessionSnapshot())
     }
 
     LaunchedEffect(prefsState, tabManager.tabs) {
@@ -313,16 +352,18 @@ private fun JotWindow(
     }
 
     var sessionInitialized by remember { mutableStateOf(false) }
-    LaunchedEffect(prefsState, rootDir, recentFiles, insertFinalNewline) {
+    LaunchedEffect(prefsState, rootDir, recentFiles, insertFinalNewline, favorites, scrollVersion) {
         if (!sessionInitialized) {
             sessionInitialized = true
             return@LaunchedEffect
         }
-        withContext(Dispatchers.IO) { persistSessionSnapshot() }
+        val snapshot = captureSessionSnapshot()
+        withContext(Dispatchers.IO) { configStore.save(snapshot) }
     }
 
     Window(
         onCloseRequest = {
+            saveTabScrollPosition(tabManager.activeTab)
             tabManager.saveAll()
             if (prefsState.restoreSession) {
                 for (tab in tabManager.tabs) {
@@ -387,6 +428,12 @@ private fun JotWindow(
                     onFileOpened = onFileOpened,
                     insertFinalNewline = insertFinalNewline,
                     onInsertFinalNewlineChange = onInsertFinalNewlineChange,
+                    favorites = favorites,
+                    onToggleFavorite = onToggleFavorite,
+                    onFavoritesChange = onFavoritesChange,
+                    scrollStore = scrollStore,
+                    listStates = listStates,
+                    onSaveScrollPosition = ::saveTabScrollPosition,
                     onNewWindow = onNewWindow,
                 )
             }
@@ -474,6 +521,12 @@ private fun DesktopShell(
     onFileOpened: (Path) -> Unit,
     insertFinalNewline: Boolean,
     onInsertFinalNewlineChange: (Boolean) -> Unit,
+    favorites: Set<String>,
+    onToggleFavorite: (String) -> Unit,
+    onFavoritesChange: (Set<String>) -> Unit,
+    scrollStore: ScrollPositionStore,
+    listStates: MutableMap<Long, LazyListState>,
+    onSaveScrollPosition: (DesktopTab?) -> Unit,
     onNewWindow: () -> Unit,
 ) {
     val s = LocalJotStrings.current
@@ -496,6 +549,8 @@ private fun DesktopShell(
     var matchCursor by remember { mutableStateOf(0) }
     var showQuickOpen by remember { mutableStateOf(false) }
     var quickOpenQuery by remember { mutableStateOf("") }
+    var showTemplatesModal by remember { mutableStateOf(false) }
+    var templatesList by remember { mutableStateOf<List<Path>>(emptyList()) }
     var showWordCountModal by remember { mutableStateOf(false) }
     var showPreferencesModal by remember { mutableStateOf(false) }
     var showAboutModal by remember { mutableStateOf(false) }
@@ -504,7 +559,9 @@ private fun DesktopShell(
     var dialogBusy by remember { mutableStateOf(false) }
     var findFocusNonce by remember { mutableStateOf(0) }
     var findFocusReplace by remember { mutableStateOf(false) }
-    val listStates = remember { mutableMapOf<Long, LazyListState>() }
+    var pandocInfo by remember { mutableStateOf<PandocInfo?>(null) }
+    var favoritePaths by remember { mutableStateOf<List<Path>>(emptyList()) }
+    val restoredScrollTabs = remember { mutableSetOf<Long>() }
     // Títulos recolhidos no "Índices", por aba (índices em outlineOf).
     val collapsedOutline = remember { mutableStateMapOf<Long, Set<Int>>() }
     val closedFiles = remember { ArrayDeque<Path>() }
@@ -513,6 +570,29 @@ private fun DesktopShell(
     var menuAnchorBlock by remember { mutableStateOf<BlockId?>(null) }
 
     val activeTab = tabManager.activeTab
+    var lastActiveTab by remember { mutableStateOf<DesktopTab?>(null) }
+
+    LaunchedEffect(Unit) {
+        pandocInfo = withContext(Dispatchers.IO) { detectPandoc() }
+    }
+
+    LaunchedEffect(favorites, refreshNonce) {
+        favoritePaths = withContext(Dispatchers.IO) {
+            favorites.mapNotNull { raw ->
+                runCatching { Path.of(raw).toAbsolutePath().normalize() }
+                    .getOrNull()
+                    ?.takeIf { Files.isRegularFile(it) }
+            }.distinct()
+        }
+    }
+
+    LaunchedEffect(activeTab?.id) {
+        val prev = lastActiveTab
+        if (prev != null && prev.id != activeTab?.id) {
+            onSaveScrollPosition(prev)
+        }
+        lastActiveTab = activeTab
+    }
     val invalidRegex = findRegex && findQuery.isNotEmpty() && !isValidSearchRegex(findQuery)
     val docMatches = remember(
         activeTab?.id,
@@ -738,13 +818,101 @@ private fun DesktopShell(
         showNotice(null)
     }
 
+    fun triggerDailyNote() {
+        val dir = rootDir ?: run {
+            showNotice(s.openFolderHint, isError = true)
+            return
+        }
+        onLaunch {
+            val dailyPath = withContext(Dispatchers.IO) {
+                runCatching { openOrCreateDailyNote(dir) }.getOrNull()
+            }
+            if (dailyPath != null) {
+                refreshNonce++
+                openFile(dailyPath)
+            } else {
+                showNotice(s.saveError, isError = true)
+            }
+        }
+    }
+
+    fun triggerOpenTemplates() {
+        val dir = rootDir ?: run {
+            showNotice(s.openFolderHint, isError = true)
+            return
+        }
+        onLaunch {
+            templatesList = withContext(Dispatchers.IO) { listDesktopTemplates(dir) }
+            showTemplatesModal = true
+        }
+    }
+
+    fun createNoteFromTemplate(templatePath: Path, rawTitle: String) {
+        onLaunch {
+            val content = withContext(Dispatchers.IO) {
+                runCatching { Files.readString(templatePath, StandardCharsets.UTF_8) }.getOrNull()
+            }
+            if (content == null) {
+                showNotice(s.saveError, isError = true)
+                return@onLaunch
+            }
+            val stem = templatePath.fileName?.toString()?.substringBeforeLast('.').orEmpty()
+            val title = rawTitle.trim().ifEmpty { stem.ifEmpty { s.untitled } }
+            val expanded = expandTemplate(content, title = title)
+            val newTab = tabManager.openInitial(title = title, content = expanded)
+            newTab.editorState.applyPreferences(prefs)
+            if (prefs.restoreSession) {
+                withContext(Dispatchers.IO) { onPersistDraft(newTab) }
+            }
+            showTemplatesModal = false
+            showNotice(null)
+        }
+    }
+
+    fun triggerPandocExport(format: PandocFormat) {
+        val info = pandocInfo ?: return
+        val tab = tabManager.activeTab ?: return
+        onLaunch {
+            val chosen = pickExportSaveFile(
+                owner = ownerWindow,
+                dialogTitle = "${format.label} — ${s.saveAs}",
+                initialDir = tab.file?.parent ?: rootDir,
+                defaultTitle = tab.title,
+                extensions = listOf(".${format.extension}"),
+            ) ?: return@onLaunch
+            val markdown = tab.editorState.text()
+            val workingDir = tab.file?.parent ?: rootDir
+            val result = withContext(Dispatchers.IO) {
+                exportWithPandoc(
+                    markdown = markdown,
+                    outputPath = chosen,
+                    format = format,
+                    executable = info.executable,
+                    workingDir = workingDir,
+                )
+            }
+            result.fold(
+                onSuccess = { out -> showNotice("${s.exportPandoc}: ${out.fileName}") },
+                onFailure = { err ->
+                    val detail = err.message?.lineSequence()?.firstOrNull()?.take(80).orEmpty()
+                    showNotice(
+                        if (detail.isNotBlank()) "${s.exportError}: $detail" else s.exportError,
+                        isError = true,
+                    )
+                },
+            )
+        }
+    }
+
     fun closeTab(id: Long) {
         val closing = tabManager.tabs.firstOrNull { it.id == id }
         val closingDraftId = closing?.draftId
         val closingFile = closing?.file
+        onSaveScrollPosition(closing)
         val closed = tabManager.close(id, defaultEmptyTitle = s.untitled)
         if (closed) {
             listStates.remove(id)
+            restoredScrollTabs.remove(id)
             collapsedOutline.remove(id)
             // ponytail: só abas com arquivo voltam no Ctrl+Shift+T; o rascunho é apagado ao fechar.
             closingFile?.let { closedFiles.addLast(it) }
@@ -802,6 +970,10 @@ private fun DesktopShell(
                     treeDialog = null
                     dialogError = null
                 }
+                true
+            }
+            showTemplatesModal -> {
+                showTemplatesModal = false
                 true
             }
             showQuickOpen -> {
@@ -888,15 +1060,18 @@ private fun DesktopShell(
         entries = withContext(Dispatchers.IO) { listDesktopTree(dir, includeEmptyDirs = true) }
     }
 
-    // Atualiza resultados de busca sem bloquear a thread de UI.
-    LaunchedEffect(rootDir, query, refreshNonce) {
-        val dir = rootDir
-        if (dir == null || query.isBlank()) {
+    // Atualiza resultados de busca (buffers não salvos + disco) sem bloquear a thread de UI.
+    val tabSearchSignature = tabManager.tabs.map { it.id to it.editorState.doc }
+    LaunchedEffect(rootDir, query, refreshNonce, tabSearchSignature) {
+        if (query.isBlank()) {
             hits = emptyList()
             return@LaunchedEffect
         }
         delay(150)
-        hits = withContext(Dispatchers.IO) { searchDesktopFiles(dir, query) }
+        val openTabsSnapshot = tabManager.tabs.toList()
+        hits = withContext(Dispatchers.IO) {
+            searchDesktopWorkspace(rootDir, openTabsSnapshot, query)
+        }
     }
 
     val onLink: (String) -> Unit = { uri ->
@@ -944,6 +1119,9 @@ private fun DesktopShell(
                     onSelectTab = { sidebarTab = it },
                     rootDir = rootDir,
                     entries = entries,
+                    favorites = favorites,
+                    favoritePaths = favoritePaths,
+                    onToggleFavorite = onToggleFavorite,
                     query = query,
                     onQueryChange = { query = it },
                     hits = hits,
@@ -957,6 +1135,7 @@ private fun DesktopShell(
                         }
                     },
                     onOpenPath = ::openFile,
+                    onSelectOpenTab = { tabId -> tabManager.select(tabId) },
                     onCreateNoteIn = { parentDir ->
                         dialogError = null
                         treeDialog = TreeDialogState.NewNote(parentDir)
@@ -966,6 +1145,8 @@ private fun DesktopShell(
                         dialogError = null
                         treeDialog = TreeDialogState.NewFolder(dir)
                     },
+                    onDailyNote = ::triggerDailyNote,
+                    onOpenTemplates = ::triggerOpenTemplates,
                     onRenameEntry = { entry ->
                         dialogError = null
                         treeDialog = TreeDialogState.Rename(entry)
@@ -1073,8 +1254,17 @@ private fun DesktopShell(
                     onOpenPreferences = { showPreferencesModal = true },
                     onOpenAbout = { showAboutModal = true },
                     overflowMenu = {
+                        val activeFavKey = activeTab?.file?.toAbsolutePath()?.normalize()?.toString()
                         DesktopOverflowMenu(
                             recentFiles = existingRecentFiles(recentFiles),
+                            activeFile = activeTab?.file,
+                            isActiveFavorite = activeFavKey != null && activeFavKey in favorites,
+                            onToggleFavorite = { activeFavKey?.let(onToggleFavorite) },
+                            hasRootDir = rootDir != null,
+                            onDailyNote = ::triggerDailyNote,
+                            onOpenTemplates = ::triggerOpenTemplates,
+                            pandocInfo = pandocInfo,
+                            onExportPandoc = ::triggerPandocExport,
                             onPrepare = ::prepareOverflowMenu,
                             onCopyAs = ::copyAs,
                             onInsertParagraph = ::insertParagraph,
@@ -1148,6 +1338,27 @@ private fun DesktopShell(
                 )
                 HorizontalDivider(color = MdTokens.tableBorder)
 
+                val autocompleteNotes = remember(entries, tabManager.tabs.map { it.id to it.title }) {
+                    (entries.asSequence()
+                        .filter { !it.isDir }
+                        .map { it.name.substringBeforeLast('.') } +
+                        tabManager.tabs.asSequence()
+                            .map { tab ->
+                                val t = tab.title
+                                if (isMarkdownName(t)) t.substringBeforeLast('.') else t
+                            })
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .toList()
+                }
+                val autocompleteTags = remember(tabSearchSignature) {
+                    tabManager.tabs.asSequence()
+                        .flatMap { tab -> tagsOf(docIndex(tab.editorState.text())).asSequence() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .sorted()
+                        .toList()
+                }
                 if (activeTab != null) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         CompositionLocalProvider(LocalUriHandler provides uriHandler) {
@@ -1155,10 +1366,23 @@ private fun DesktopShell(
                                 val listState = remember(activeTab.id) {
                                     listStates.getOrPut(activeTab.id) { LazyListState() }
                                 }
+                                LaunchedEffect(activeTab.id, activeTab.file) {
+                                    val path = activeTab.file?.toAbsolutePath()?.normalize()?.toString()
+                                        ?: return@LaunchedEffect
+                                    if (!restoredScrollTabs.add(activeTab.id)) return@LaunchedEffect
+                                    val hash = contentFingerprint(activeTab.editorState.text())
+                                    val saved = scrollStore.restore(path, hash) ?: return@LaunchedEffect
+                                    if (saved.blockIndex in activeTab.editorState.doc.blocks.indices) {
+                                        listState.scrollToItem(saved.blockIndex, saved.scrollOffsetPx)
+                                    }
+                                }
                                 EditorScreen(
                                     state = activeTab.editorState,
                                     modifier = Modifier.fillMaxSize(),
                                     listState = listState,
+                                    onCopyCode = { code -> if (copyToClipboard(code)) showNotice(s.copied) },
+                                    autocompleteNotes = autocompleteNotes,
+                                    autocompleteTags = autocompleteTags,
                                 )
                             }
                         }
@@ -1199,6 +1423,13 @@ private fun DesktopShell(
                     showQuickOpen = false
                 },
                 onDismiss = { showQuickOpen = false },
+            )
+        }
+        if (showTemplatesModal) {
+            TemplatesModal(
+                templates = templatesList,
+                onSelect = { templatePath, title -> createNoteFromTemplate(templatePath, title) },
+                onDismiss = { showTemplatesModal = false },
             )
         }
         if (showWordCountModal && activeTab != null) {
@@ -1277,6 +1508,19 @@ private fun DesktopShell(
                                         renameDesktopEntry(dialog.entry.path, inputName)
                                     }
                                     if (renamed != null) {
+                                        val normOld = dialog.entry.path.toAbsolutePath().normalize()
+                                        val normNew = renamed.toAbsolutePath().normalize()
+                                        val updatedFavs = favorites.map { raw ->
+                                            val favPath = runCatching { Path.of(raw).toAbsolutePath().normalize() }.getOrNull()
+                                            when {
+                                                favPath == null -> raw
+                                                favPath == normOld -> normNew.toString()
+                                                favPath.startsWith(normOld) ->
+                                                    normNew.resolve(normOld.relativize(favPath)).normalize().toString()
+                                                else -> raw
+                                            }
+                                        }.toCollection(LinkedHashSet())
+                                        if (updatedFavs != favorites) onFavoritesChange(updatedFavs)
                                         tabManager.updateRenamedPath(dialog.entry.path, renamed)
                                         refreshNonce++
                                         treeDialog = null
@@ -1291,8 +1535,16 @@ private fun DesktopShell(
                                         deleteDesktopEntry(dialog.entry.path)
                                     }
                                     if (deleted) {
+                                        val normRemoved = dialog.entry.path.toAbsolutePath().normalize()
+                                        val updatedFavs = favorites.filterNotTo(LinkedHashSet()) { raw ->
+                                            val favPath = runCatching { Path.of(raw).toAbsolutePath().normalize() }.getOrNull()
+                                            favPath != null && (favPath == normRemoved || favPath.startsWith(normRemoved))
+                                        }
+                                        if (updatedFavs != favorites) onFavoritesChange(updatedFavs)
                                         tabManager.closeRemovedPath(dialog.entry.path, defaultEmptyTitle = s.untitled)
-                                        listStates.keys.retainAll(tabManager.tabs.map { it.id }.toSet())
+                                        val remainingIds = tabManager.tabs.map { it.id }.toSet()
+                                        listStates.keys.retainAll(remainingIds)
+                                        restoredScrollTabs.retainAll(remainingIds)
                                         refreshNonce++
                                         treeDialog = null
                                         showNotice("${s.delete}: ${dialog.entry.name}")
@@ -1318,14 +1570,20 @@ private fun SidebarPanel(
     onSelectTab: (SidebarTab) -> Unit,
     rootDir: Path?,
     entries: List<DesktopDocEntry>,
+    favorites: Set<String>,
+    favoritePaths: List<Path>,
+    onToggleFavorite: (String) -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
     hits: List<DesktopSearchHit>,
     activeTab: DesktopTab?,
     onPickFolder: () -> Unit,
     onOpenPath: (Path) -> Unit,
+    onSelectOpenTab: (Long) -> Unit,
     onCreateNoteIn: (Path) -> Unit,
     onCreateFolderInRoot: () -> Unit,
+    onDailyNote: () -> Unit,
+    onOpenTemplates: () -> Unit,
     onRenameEntry: (DesktopDocEntry) -> Unit,
     onDeleteEntry: (DesktopDocEntry) -> Unit,
     onSelectOutlineEntry: (OutlineEntry) -> Unit,
@@ -1394,6 +1652,23 @@ private fun SidebarPanel(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SidebarActionChip(
+                        label = s.dailyNote,
+                        onClick = onDailyNote,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SidebarActionChip(
+                        label = s.templates,
+                        onClick = onOpenTemplates,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            if (rootDir != null || query.isNotBlank()) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = onQueryChange,
@@ -1404,20 +1679,16 @@ private fun SidebarPanel(
             }
             HorizontalDivider(color = MdTokens.tableBorder)
 
-            if (rootDir == null) {
-                Text(
-                    text = s.openFolderHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MdTokens.muted,
-                    modifier = Modifier.padding(14.dp),
-                )
-            } else if (query.isNotBlank()) {
+            val activeNorm = activeTab?.file?.toAbsolutePath()?.normalize()
+            if (query.isNotBlank()) {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(hits, key = { it.path.toString() }) { hit ->
+                    items(hits, key = { hit -> hit.tabId?.let { "tab:$it" } ?: hit.path.toString() }) { hit ->
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable { onOpenPath(hit.path) }
+                                .clickable {
+                                    if (hit.tabId != null) onSelectOpenTab(hit.tabId) else onOpenPath(hit.path)
+                                }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         ) {
                             Text(
@@ -1452,61 +1723,140 @@ private fun SidebarPanel(
                         modifier = Modifier.padding(14.dp),
                     )
                 }
-            } else if (entries.isEmpty()) {
+            } else if (rootDir == null && favoritePaths.isEmpty()) {
                 Text(
-                    text = s.noFiles,
+                    text = s.openFolderHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MdTokens.muted,
                     modifier = Modifier.padding(14.dp),
                 )
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(entries, key = { it.path.toString() }) { entry ->
-                        val activeNorm = activeTab?.file?.toAbsolutePath()?.normalize()
-                        val isOpenFile = !entry.isDir && activeNorm == entry.path.toAbsolutePath().normalize()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min)
-                                .background(if (isOpenFile) MdTokens.activeItemBackground else Color.Transparent)
-                                .clickable(enabled = !entry.isDir) { onOpenPath(entry.path) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .width(3.dp)
-                                    .fillMaxHeight()
-                                    .background(if (isOpenFile) MdTokens.activeItemBorder else Color.Transparent),
+                    if (favoritePaths.isNotEmpty()) {
+                        item(key = "__favorites_header__") {
+                            Text(
+                                text = s.favorites,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MdTokens.muted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             )
+                        }
+                        items(favoritePaths, key = { "fav:${it.toAbsolutePath().normalize()}" }) { favPath ->
+                            val normFav = favPath.toAbsolutePath().normalize()
+                            val favKey = normFav.toString()
+                            val isOpenFile = activeNorm == normFav
                             Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .padding(
-                                        start = (9 + minOf(entry.depth, 6) * 12).dp,
-                                        top = 4.dp,
-                                        end = 6.dp,
-                                        bottom = 4.dp,
-                                    ),
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .background(if (isOpenFile) MdTokens.activeItemBackground else Color.Transparent)
+                                    .clickable { onOpenPath(normFav) },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = if (entry.isDir) "${entry.name}/" else entry.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (entry.isDir) MdTokens.muted else MdTokens.text,
-                                    fontWeight = when {
-                                        isOpenFile -> FontWeight.SemiBold
-                                        entry.isDir -> FontWeight.Medium
-                                        else -> FontWeight.Normal
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f).padding(vertical = 3.dp),
+                                Box(
+                                    Modifier
+                                        .width(3.dp)
+                                        .fillMaxHeight()
+                                        .background(if (isOpenFile) MdTokens.activeItemBorder else Color.Transparent),
                                 )
-                                if (entry.isDir) {
-                                    TreeEntryAction(label = "+", onClick = { onCreateNoteIn(entry.path) })
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 9.dp, top = 4.dp, end = 6.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = normFav.fileName?.toString() ?: favKey,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MdTokens.text,
+                                        fontWeight = if (isOpenFile) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(vertical = 3.dp),
+                                    )
+                                    TreeEntryAction(label = "★", onClick = { onToggleFavorite(favKey) })
                                 }
-                                TreeEntryAction(label = "✎", onClick = { onRenameEntry(entry) })
-                                TreeEntryAction(label = "×", onClick = { onDeleteEntry(entry) })
+                            }
+                        }
+                        item(key = "__favorites_divider__") {
+                            HorizontalDivider(color = MdTokens.tableBorder)
+                        }
+                    }
+
+                    if (rootDir == null) {
+                        item(key = "__open_folder_hint__") {
+                            Text(
+                                text = s.openFolderHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MdTokens.muted,
+                                modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                    } else if (entries.isEmpty()) {
+                        item(key = "__no_files__") {
+                            Text(
+                                text = s.noFiles,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MdTokens.muted,
+                                modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                    } else {
+                        items(entries, key = { it.path.toString() }) { entry ->
+                            val normEntry = entry.path.toAbsolutePath().normalize()
+                            val favKey = normEntry.toString()
+                            val isOpenFile = !entry.isDir && activeNorm == normEntry
+                            val isFavorite = !entry.isDir && favKey in favorites
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .background(if (isOpenFile) MdTokens.activeItemBackground else Color.Transparent)
+                                    .clickable(enabled = !entry.isDir) { onOpenPath(entry.path) },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .width(3.dp)
+                                        .fillMaxHeight()
+                                        .background(if (isOpenFile) MdTokens.activeItemBorder else Color.Transparent),
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(
+                                            start = (9 + minOf(entry.depth, 6) * 12).dp,
+                                            top = 4.dp,
+                                            end = 6.dp,
+                                            bottom = 4.dp,
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (entry.isDir) "${entry.name}/" else entry.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (entry.isDir) MdTokens.muted else MdTokens.text,
+                                        fontWeight = when {
+                                            isOpenFile -> FontWeight.SemiBold
+                                            entry.isDir -> FontWeight.Medium
+                                            else -> FontWeight.Normal
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(vertical = 3.dp),
+                                    )
+                                    if (entry.isDir) {
+                                        TreeEntryAction(label = "+", onClick = { onCreateNoteIn(entry.path) })
+                                    } else {
+                                        TreeEntryAction(
+                                            label = if (isFavorite) "★" else "☆",
+                                            onClick = { onToggleFavorite(favKey) },
+                                        )
+                                    }
+                                    TreeEntryAction(label = "✎", onClick = { onRenameEntry(entry) })
+                                    TreeEntryAction(label = "×", onClick = { onDeleteEntry(entry) })
+                                }
                             }
                         }
                     }
@@ -1772,10 +2122,18 @@ private fun HeaderTapButton(
 
 private enum class CopyFormat { MARKDOWN, HTML, PLAIN_TEXT }
 
-/** Menu ⋮: Copiar como, Inserir parágrafo, Arquivos recentes e Nova janela. */
+/** Menu ⋮: Copiar como, Inserir parágrafo, Favorito, Nota Diária, Modelos, Pandoc, Recentes e Nova janela. */
 @Composable
 private fun DesktopOverflowMenu(
     recentFiles: List<Path>,
+    activeFile: Path?,
+    isActiveFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    hasRootDir: Boolean,
+    onDailyNote: () -> Unit,
+    onOpenTemplates: () -> Unit,
+    pandocInfo: PandocInfo?,
+    onExportPandoc: (PandocFormat) -> Unit,
     onPrepare: () -> Unit,
     onCopyAs: (CopyFormat) -> Unit,
     onInsertParagraph: (before: Boolean) -> Unit,
@@ -1784,10 +2142,12 @@ private fun DesktopOverflowMenu(
 ) {
     val s = LocalJotStrings.current
     var open by remember { mutableStateOf(false) }
+    var pandocExpanded by remember { mutableStateOf(false) }
     Box {
         // Toque sem foco: preserva seleção e bloco focado para "Copiar como" (Armadilha 5).
         HeaderTapButton(label = "⋮") {
             onPrepare()
+            pandocExpanded = false
             open = true
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -1807,6 +2167,59 @@ private fun DesktopOverflowMenu(
                     open = false
                     onInsertParagraph(before)
                 })
+            }
+            if (activeFile != null) {
+                HorizontalDivider(color = MdTokens.tableBorder)
+                DropdownMenuItem(
+                    text = { Text(if (isActiveFavorite) "★ ${s.unfavorite}" else "☆ ${s.favorite}") },
+                    onClick = {
+                        open = false
+                        onToggleFavorite()
+                    },
+                )
+            }
+            HorizontalDivider(color = MdTokens.tableBorder)
+            DropdownMenuItem(
+                text = { Text(s.dailyNote) },
+                enabled = hasRootDir,
+                onClick = {
+                    open = false
+                    onDailyNote()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(s.templates) },
+                enabled = hasRootDir,
+                onClick = {
+                    open = false
+                    onOpenTemplates()
+                },
+            )
+            if (pandocInfo != null) {
+                HorizontalDivider(color = MdTokens.tableBorder)
+                DropdownMenuItem(
+                    text = { Text(s.exportPandoc) },
+                    trailingIcon = {
+                        Text(
+                            if (pandocExpanded) "▾" else "▸",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MdTokens.muted,
+                        )
+                    },
+                    onClick = { pandocExpanded = !pandocExpanded },
+                )
+                if (pandocExpanded) {
+                    for (format in PandocFormat.entries) {
+                        DropdownMenuItem(
+                            text = { Text("  ${format.label}") },
+                            onClick = {
+                                open = false
+                                pandocExpanded = false
+                                onExportPandoc(format)
+                            },
+                        )
+                    }
+                }
             }
             HorizontalDivider(color = MdTokens.tableBorder)
             Text(
@@ -2612,7 +3025,30 @@ private fun PreferencesModal(
                     )
                 }
 
-                // Prévia ao vivo: onPrefsChange aplica tema/fonte/tamanho em MdTokens.
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(s.lineHeight, style = MaterialTheme.typography.bodySmall, color = MdTokens.text)
+                        Text(
+                            String.format(Locale.US, "%.1f", prefs.lineHeightMultiplier.coerceIn(1.2f, 2.2f)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MdTokens.muted,
+                        )
+                    }
+                    Slider(
+                        value = prefs.lineHeightMultiplier.coerceIn(1.2f, 2.2f),
+                        onValueChange = {
+                            val snapped = ((it * 10f).roundToInt() / 10f).coerceIn(1.2f, 2.2f)
+                            onPrefsChange(prefs.copy(lineHeightMultiplier = snapped))
+                        },
+                        valueRange = 1.2f..2.2f,
+                        steps = 9,
+                    )
+                }
+
+                // Prévia ao vivo: onPrefsChange aplica tema/fonte/tamanho/entrelinha em MdTokens.
                 Text(text = s.preview, style = MaterialTheme.typography.bodySmall, color = MdTokens.muted)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -2856,6 +3292,122 @@ private fun QuickOpenModal(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TemplatesModal(
+    templates: List<Path>,
+    onSelect: (Path, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val s = LocalJotStrings.current
+    var noteTitle by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.25f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier
+                .width(420.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            shape = RoundedCornerShape(8.dp),
+            color = MdTokens.fenceBackground,
+            border = BorderStroke(1.dp, MdTokens.tableBorder),
+            shadowElevation = 12.dp,
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = s.templates,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MdTokens.text,
+                    )
+                    TextButton(onClick = onDismiss) { Text(s.close) }
+                }
+                OutlinedTextField(
+                    value = noteTitle,
+                    onValueChange = { noteTitle = it },
+                    placeholder = { Text(s.newNote) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { event ->
+                            when {
+                                event.type == KeyEventType.KeyDown &&
+                                    (event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                                    templates.firstOrNull()?.let { onSelect(it, noteTitle) }
+                                    true
+                                }
+                                event.type == KeyEventType.KeyDown && event.key == Key.Escape -> {
+                                    onDismiss()
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                )
+                HorizontalDivider(color = MdTokens.tableBorder)
+                if (templates.isEmpty()) {
+                    Text(
+                        text = s.noTemplates,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MdTokens.muted,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                        items(templates, key = { it.toString() }) { tpl ->
+                            val fileName = tpl.fileName?.toString() ?: tpl.toString()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(tpl, noteTitle) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = fileName.substringBeforeLast('.'),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MdTokens.text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = fileName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MdTokens.muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }

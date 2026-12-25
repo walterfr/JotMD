@@ -45,19 +45,22 @@ data class EditorPrefs(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val restoreSession: Boolean = true,
     val bodyFont: BodyFont = BodyFont.THEME,
+    val lineHeightMultiplier: Float = 1.6f,
 ) {
     /**
      * Garante valores dentro das faixas suportadas pelo editor:
-     * fonte `12..24 sp`, largura `600..1200 dp` e indentação `2` ou `4`.
+     * fonte `12..24 sp`, largura `600..1200 dp`, entrelinha `1.2..2.2` e indentação `2` ou `4`.
      */
     fun normalized(): EditorPrefs {
         val safeFont = if (fontSizeSp.isFinite()) fontSizeSp.coerceIn(12f, 24f) else 16f
         val safeWidth = maxColumnWidthDp.coerceIn(600, 1200)
         val safeIndent = if (indentSize >= 4) 4 else 2
+        val safeLineHeight = if (lineHeightMultiplier.isFinite()) lineHeightMultiplier.coerceIn(1.2f, 2.2f) else 1.6f
         return copy(
             fontSizeSp = safeFont,
             maxColumnWidthDp = safeWidth,
             indentSize = safeIndent,
+            lineHeightMultiplier = safeLineHeight,
         )
     }
 
@@ -70,6 +73,7 @@ data class EditorPrefs(
         KEY_LANGUAGE to language.id,
         KEY_RESTORE_SESSION to restoreSession.toString(),
         KEY_BODY_FONT to bodyFont.id,
+        KEY_LINE_HEIGHT_MULTIPLIER to lineHeightMultiplier.toString(),
     )
 
     companion object {
@@ -81,6 +85,7 @@ data class EditorPrefs(
         private const val KEY_LANGUAGE = "language"
         private const val KEY_RESTORE_SESSION = "restoreSession"
         private const val KEY_BODY_FONT = "bodyFont"
+        private const val KEY_LINE_HEIGHT_MULTIPLIER = "lineHeightMultiplier"
 
         fun fromMap(map: Map<String, String>): EditorPrefs {
             val defaults = EditorPrefs()
@@ -100,6 +105,9 @@ data class EditorPrefs(
             val restore = map[KEY_RESTORE_SESSION]?.trim()?.lowercase()?.toBooleanStrictOrNull()
                 ?: defaults.restoreSession
 
+            val lineHeight = map[KEY_LINE_HEIGHT_MULTIPLIER]?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() }
+                ?: defaults.lineHeightMultiplier
+
             return EditorPrefs(
                 themePreset = theme,
                 fontSizeSp = fontSize,
@@ -109,6 +117,7 @@ data class EditorPrefs(
                 language = lang,
                 restoreSession = restore,
                 bodyFont = BodyFont.fromId(map[KEY_BODY_FONT]),
+                lineHeightMultiplier = lineHeight,
             ).normalized()
         }
     }

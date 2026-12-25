@@ -3,6 +3,23 @@ package io.github.walterfr.jotmd.core
 /** Emoji de um código `:nome:` (sem os dois-pontos), ou null. */
 fun emojiForShortcode(name: String): String? = EMOJI[name]
 
+/** Sugestões de códigos `:nome:` -> emoji que começam com (ou contêm) [prefix]. */
+fun emojiSuggestions(prefix: String, limit: Int = 8): List<Pair<String, String>> {
+    if (limit <= 0) return emptyList()
+    val q = prefix.trim().lowercase()
+    val starts = ArrayList<Pair<String, String>>()
+    val contains = ArrayList<Pair<String, String>>()
+    for ((k, v) in EMOJI) {
+        if (q.isEmpty() || k.startsWith(q)) {
+            starts += k to v
+        } else if (k.contains(q)) {
+            contains += k to v
+        }
+        if (starts.size >= limit) break
+    }
+    return if (starts.size >= limit) starts.take(limit) else (starts + contains).take(limit)
+}
+
 private val SHORTCODE = Regex(""":([a-z0-9_+-]+):""")
 
 /**

@@ -5,9 +5,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.walterfr.jotmd.core.DraftRepository
 import io.github.walterfr.jotmd.core.DraftSnapshot
+import io.github.walterfr.jotmd.core.dailyNoteFilename
+import io.github.walterfr.jotmd.core.dailyNoteInitialContent
 import io.github.walterfr.jotmd.core.docIndex
 import io.github.walterfr.jotmd.core.ensureFinalNewline
 import io.github.walterfr.jotmd.core.importDocumentBytes
+import io.github.walterfr.jotmd.core.parseFavorites
+import io.github.walterfr.jotmd.core.serializeFavorites
 import io.github.walterfr.jotmd.core.suggestedMarkdownTitle
 import io.github.walterfr.jotmd.core.tagsOf
 import io.github.walterfr.jotmd.core.writeTextAtomic
@@ -38,6 +42,7 @@ import java.nio.file.WatchKey
 import java.nio.file.WatchService
 import java.nio.file.attribute.BasicFileAttributes
 import java.text.Normalizer
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Properties
@@ -410,13 +415,14 @@ fun resolveDesktopWikilink(target: String, entries: List<DesktopDocEntry>): Desk
         .minByOrNull { it.depth }
 }
 
-/** Resultado da busca em arquivos locais, com trecho achatado e intervalos para negrito. */
+/** Resultado da busca em arquivos locais ou buffers abertos, com trecho achatado e intervalos para negrito. */
 data class DesktopSearchHit(
     val path: Path,
     val name: String,
     val relativePath: String,
     val snippet: String,
     val marks: List<IntRange>,
+    val tabId: Long? = null,
 )
 
 private val COMBINING_MARKS = Regex("\\p{M}+")
@@ -468,21 +474,69 @@ private fun originalRange(text: String, map: IntArray, foldedStart: Int, foldedL
     return origStart until origEnd
 }
 
-/**
- * Busca case-insensitive e sem acentos (via `Normalizer.Form.NFD`) nos nomes, tags
- * (corpo e front matter) e conteúdos dos `.md`/`.markdown` sob [root].
- */
-fun searchDesktopFiles(root: Path, query: String, limit: Int = 50): List<DesktopSearchHit> {
+private fun parseSearchTerms(query: String): List<Term> {
     val rawTerms = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (rawTerms.isEmpty() || !Files.isDirectory(root)) return emptyList()
-
-    val terms = rawTerms.map { term ->
+    if (rawTerms.isEmpty()) return emptyList()
+    return rawTerms.map { term ->
         if (term.startsWith("#") && term.length > 1) {
             Term.Tag(foldAccents(term.removePrefix("#")))
         } else {
             Term.Word(foldAccents(term))
         }
     }.filter { it.value.isNotEmpty() }
+}
+
+private fun buildSearchHit(
+    path: Path,
+    name: String,
+    relativePath: String,
+    content: String,
+    terms: List<Term>,
+    tabId: Long? = null,
+): DesktopSearchHit? {
+    val foldedName = foldAccents(name)
+    val foldedRel = foldAccents(relativePath)
+    val foldedBody = foldWithIndexMap(content)
+    val docTags by lazy { tagsOf(docIndex(content)).map(::foldAccents) }
+
+    val matchesAll = terms.all { term ->
+        when (term) {
+            is Term.Tag ->
+                docTags.any { it.startsWith(term.value) } ||
+                    foldedBody.folded.contains("#${term.value}")
+            is Term.Word ->
+                foldedName.contains(term.value) ||
+                    foldedRel.contains(term.value) ||
+                    foldedBody.folded.contains(term.value)
+        }
+    }
+    if (!matchesAll) return null
+
+    val highlightTerms = terms.map { term ->
+        when (term) {
+            is Term.Tag -> if (foldedBody.folded.contains("#${term.value}")) "#${term.value}" else term.value
+            is Term.Word -> term.value
+        }
+    }
+
+    val (snippet, marks) = buildSnippet(content, foldedBody, highlightTerms)
+    return DesktopSearchHit(
+        path = path,
+        name = name,
+        relativePath = relativePath,
+        snippet = snippet,
+        marks = marks,
+        tabId = tabId,
+    )
+}
+
+/**
+ * Busca case-insensitive e sem acentos (via `Normalizer.Form.NFD`) nos nomes, tags
+ * (corpo e front matter) e conteúdos dos `.md`/`.markdown` sob [root].
+ */
+fun searchDesktopFiles(root: Path, query: String, limit: Int = 50): List<DesktopSearchHit> {
+    if (limit <= 0 || !Files.isDirectory(root)) return emptyList()
+    val terms = parseSearchTerms(query)
     if (terms.isEmpty()) return emptyList()
 
     val entries = listDesktopTree(root).filter { !it.isDir }
@@ -493,40 +547,65 @@ fun searchDesktopFiles(root: Path, query: String, limit: Int = 50): List<Desktop
         val size = runCatching { Files.size(entry.path) }.getOrNull() ?: continue
         if (size > MAX_SEARCH_FILE_BYTES) continue
         val content = runCatching { Files.readString(entry.path, StandardCharsets.UTF_8) }.getOrNull() ?: continue
+        buildSearchHit(entry.path, entry.name, entry.relativePath, content, terms)?.let(hits::add)
+    }
+    return hits
+}
 
-        val foldedName = foldAccents(entry.name)
-        val foldedRel = foldAccents(entry.relativePath)
-        val foldedBody = foldWithIndexMap(content)
-        val docTags by lazy { tagsOf(docIndex(content)).map(::foldAccents) }
+/**
+ * Busca em abas abertas (usando o buffer em memória, mesmo com edições não salvas) e
+ * nos demais arquivos `.md`/`.markdown` de [rootDir], sem duplicar caminhos já abertos.
+ */
+fun searchDesktopWorkspace(
+    rootDir: Path?,
+    openTabs: List<DesktopTab>,
+    query: String,
+    maxHits: Int = 60,
+): List<DesktopSearchHit> {
+    if (maxHits <= 0) return emptyList()
+    val terms = parseSearchTerms(query)
+    if (terms.isEmpty()) return emptyList()
 
-        val matchesAll = terms.all { term ->
-            when (term) {
-                is Term.Tag ->
-                    docTags.any { it.startsWith(term.value) } ||
-                        foldedBody.folded.contains("#${term.value}")
-                is Term.Word ->
-                    foldedName.contains(term.value) ||
-                        foldedRel.contains(term.value) ||
-                        foldedBody.folded.contains(term.value)
+    val normRoot = rootDir?.toAbsolutePath()?.normalize()?.takeIf { Files.isDirectory(it) }
+    val hits = ArrayList<DesktopSearchHit>()
+    val openFilePaths = HashSet<Path>()
+
+    for (tab in openTabs) {
+        if (hits.size >= maxHits) break
+        val normFile = tab.file?.toAbsolutePath()?.normalize()
+        if (normFile != null) {
+            if (!openFilePaths.add(normFile)) continue
+            val name = normFile.fileName?.toString() ?: tab.title
+            val rel = if (normRoot != null && normFile.startsWith(normRoot)) {
+                normRoot.relativize(normFile).toString().replace('\\', '/')
+            } else {
+                tab.title
             }
+            buildSearchHit(normFile, name, rel, tab.editorState.text(), terms)?.let(hits::add)
+        } else {
+            val syntheticPath = Path.of("__jotmd_tab_${tab.id}__.md")
+            buildSearchHit(
+                path = syntheticPath,
+                name = tab.title,
+                relativePath = tab.title,
+                content = tab.editorState.text(),
+                terms = terms,
+                tabId = tab.id,
+            )?.let(hits::add)
         }
-        if (!matchesAll) continue
+    }
 
-        val highlightTerms = terms.map { term ->
-            when (term) {
-                is Term.Tag -> if (foldedBody.folded.contains("#${term.value}")) "#${term.value}" else term.value
-                is Term.Word -> term.value
-            }
+    if (normRoot != null) {
+        val entries = listDesktopTree(normRoot).filter { !it.isDir }
+        for (entry in entries) {
+            if (hits.size >= maxHits) break
+            val normEntry = entry.path.toAbsolutePath().normalize()
+            if (normEntry in openFilePaths) continue
+            val size = runCatching { Files.size(entry.path) }.getOrNull() ?: continue
+            if (size > MAX_SEARCH_FILE_BYTES) continue
+            val content = runCatching { Files.readString(entry.path, StandardCharsets.UTF_8) }.getOrNull() ?: continue
+            buildSearchHit(entry.path, entry.name, entry.relativePath, content, terms)?.let(hits::add)
         }
-
-        val (snippet, marks) = buildSnippet(content, foldedBody, highlightTerms)
-        hits += DesktopSearchHit(
-            path = entry.path,
-            name = entry.name,
-            relativePath = entry.relativePath,
-            snippet = snippet,
-            marks = marks,
-        )
     }
     return hits
 }
@@ -1099,6 +1178,8 @@ private const val KEY_LAST_ROOT_DIR = "lastRootDir"
 private const val KEY_OPEN_FILES = "openFiles"
 private const val KEY_OPEN_FILE_PREFIX = "openFile."
 private const val KEY_RECENT_FILES = "recentFiles"
+private const val KEY_FAVORITES = "favorites"
+private const val KEY_SCROLL_POSITIONS = "scrollPositions"
 
 // Chave só do desktop: fica fora de EditorPrefs (compartilhado com o Android).
 private const val KEY_FINAL_NEWLINE = "desktop.insertFinalNewline"
@@ -1110,7 +1191,75 @@ data class DesktopSessionState(
     val openFiles: List<Path> = emptyList(),
     val recentFiles: List<Path> = emptyList(),
     val insertFinalNewline: Boolean = false,
+    val favorites: Set<String> = emptySet(),
+    val scrollPositions: String = "",
 )
+
+/**
+ * Abre ou cria a nota diária `YYYY-MM-DD.md` em [rootDir] com conteúdo inicial padrão
+ * se ainda não existir, garantindo que o caminho normalizado permaneça em [rootDir].
+ */
+fun openOrCreateDailyNote(rootDir: Path, date: LocalDate = LocalDate.now()): Path {
+    val normRoot = rootDir.toAbsolutePath().normalize()
+    require(Files.isDirectory(normRoot)) { "Workspace directory does not exist: $normRoot" }
+    val target = normRoot.resolve(dailyNoteFilename(date)).normalize()
+    require(target.parent == normRoot) { "Daily note path escaped workspace: $target" }
+    require(!Files.isSymbolicLink(target)) { "Daily note target cannot be a symbolic link: $target" }
+    if (Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+        writeTextAtomic(target, dailyNoteInitialContent(date))
+    }
+    return target
+}
+
+/**
+ * Lista arquivos Markdown dentro de `rootDir/Templates`, normalizados e verificados
+ * estritamente dentro de [rootDir]. Nunca lança exceção quando a pasta está ausente.
+ */
+fun listDesktopTemplates(rootDir: Path): List<Path> = runCatching {
+    val normRoot = rootDir.toAbsolutePath().normalize()
+    if (!Files.isDirectory(normRoot)) return@runCatching emptyList()
+    val templatesDir = normRoot.resolve("Templates").normalize()
+    if (!templatesDir.startsWith(normRoot) || templatesDir == normRoot) return@runCatching emptyList()
+    if (!Files.isDirectory(templatesDir, LinkOption.NOFOLLOW_LINKS)) return@runCatching emptyList()
+    val out = ArrayList<Path>()
+    Files.walkFileTree(
+        templatesDir,
+        object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (dir != templatesDir && dir.fileName?.toString()?.startsWith(".") == true) {
+                    return FileVisitResult.SKIP_SUBTREE
+                }
+                val normDir = dir.toAbsolutePath().normalize()
+                if (!normDir.startsWith(templatesDir) || !normDir.startsWith(normRoot)) {
+                    return FileVisitResult.SKIP_SUBTREE
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (attrs.isSymbolicLink) return FileVisitResult.CONTINUE
+                val normFile = file.toAbsolutePath().normalize()
+                val name = normFile.fileName?.toString().orEmpty()
+                if (!name.startsWith(".") &&
+                    isMarkdownName(name) &&
+                    normFile.startsWith(templatesDir) &&
+                    normFile.startsWith(normRoot)
+                ) {
+                    val realFile = runCatching { normFile.toRealPath() }.getOrNull() ?: return FileVisitResult.CONTINUE
+                    val realRoot = runCatching { normRoot.toRealPath() }.getOrNull() ?: return FileVisitResult.CONTINUE
+                    if (realFile.startsWith(realRoot)) {
+                        out.add(normFile)
+                    }
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult =
+                FileVisitResult.CONTINUE
+        },
+    )
+    out.sortedBy { it.fileName.toString().lowercase() }
+}.getOrElse { emptyList() }
 
 /** Diretório de configuração padrão do JotMD no sistema operacional (`%APPDATA%\JotMD` no Windows). */
 fun defaultJotMdConfigDir(): Path {
@@ -1178,6 +1327,8 @@ class DesktopConfigStore(private val baseDir: Path = defaultJotMdConfigDir()) {
                 openFiles = openFiles,
                 recentFiles = recentFiles,
                 insertFinalNewline = map[KEY_FINAL_NEWLINE]?.trim() == "true",
+                favorites = parseFavorites(map[KEY_FAVORITES]),
+                scrollPositions = map[KEY_SCROLL_POSITIONS].orEmpty(),
             )
         } catch (_: Exception) {
             DesktopSessionState()
@@ -1207,6 +1358,13 @@ class DesktopConfigStore(private val baseDir: Path = defaultJotMdConfigDir()) {
             props.setProperty(KEY_RECENT_FILES, recent.joinToString("\n") { it.toString() })
         }
         props.setProperty(KEY_FINAL_NEWLINE, state.insertFinalNewline.toString())
+        val serializedFavorites = serializeFavorites(state.favorites)
+        if (serializedFavorites.isNotEmpty()) {
+            props.setProperty(KEY_FAVORITES, serializedFavorites)
+        }
+        if (state.scrollPositions.isNotBlank()) {
+            props.setProperty(KEY_SCROLL_POSITIONS, state.scrollPositions)
+        }
 
         val writer = StringWriter()
         props.store(writer, "JotMD Desktop Preferences")

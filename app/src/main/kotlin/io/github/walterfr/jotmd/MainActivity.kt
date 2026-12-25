@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -73,6 +74,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
@@ -96,17 +98,26 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.UriHandler
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import io.github.walterfr.jotmd.core.DraftRepository
+import io.github.walterfr.jotmd.core.contentFingerprint
+import io.github.walterfr.jotmd.core.dailyNoteFilename
+import io.github.walterfr.jotmd.core.dailyNoteInitialContent
 import io.github.walterfr.jotmd.core.docRefsOf
 import io.github.walterfr.jotmd.core.docStatsOf
+import io.github.walterfr.jotmd.core.expandTemplate
 import io.github.walterfr.jotmd.core.exportToHtml
 import io.github.walterfr.jotmd.core.exportToPdf
 import io.github.walterfr.jotmd.core.findInDocument
+import io.github.walterfr.jotmd.core.frontMatterOf
 import io.github.walterfr.jotmd.core.importDocumentBytes
 import io.github.walterfr.jotmd.core.isValidSearchRegex
 import io.github.walterfr.jotmd.core.outlineOf
@@ -119,6 +130,12 @@ import io.github.walterfr.jotmd.core.outlineHasChildren
 import io.github.walterfr.jotmd.core.visibleOutlineEntries
 import io.github.walterfr.jotmd.core.selectionStatsOf
 import io.github.walterfr.jotmd.core.suggestedMarkdownTitle
+import io.github.walterfr.jotmd.core.tagsIn
+import io.github.walterfr.jotmd.core.toggleFavorite
+import io.github.walterfr.jotmd.widget.PREF_WIDGET_DAILY_MODE
+import io.github.walterfr.jotmd.widget.PREF_WIDGET_TITLE
+import io.github.walterfr.jotmd.widget.PREF_WIDGET_URI
+import io.github.walterfr.jotmd.widget.updateAllJotWidgets
 import io.github.walterfr.jotmd.editor.AppLanguage
 import io.github.walterfr.jotmd.editor.BodyFont
 import io.github.walterfr.jotmd.editor.PrefsPreview
@@ -329,13 +346,80 @@ private fun EditorHostScreen(
     var sessionRestored by remember { mutableStateOf(false) }
     var openedExternally by remember { mutableStateOf(false) }
     var recentFiles by remember { mutableStateOf(loadRecentFiles(prefs)) }
+    var favorites by remember { mutableStateOf(loadFavorites(prefs)) }
+    val scrollStore = remember { loadScrollPositions(prefs) }
+    val restoredScrollTabIds = remember { mutableSetOf<Long>() }
     var showRecentDialog by remember { mutableStateOf(false) }
+    var showTemplatesDialog by remember { mutableStateOf(false) }
+    var isFullscreen by remember { mutableStateOf(false) }
     var insertFinalNewline by remember {
         mutableStateOf(runCatching { prefs.getBoolean(PREF_INSERT_FINAL_NEWLINE, false) }.getOrDefault(false))
     }
     SideEffect { FileSession.insertFinalNewline = insertFinalNewline }
     // Índice recolhível: títulos recolhidos (índices no outline) por aba.
     val collapsedOutline = remember { mutableStateMapOf<Long, Set<Int>>() }
+
+    val view = LocalView.current
+    DisposableEffect(isFullscreen, view) {
+        val window = (context as? ComponentActivity)?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (isFullscreen) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (isFullscreen) {
+                val w = (context as? ComponentActivity)?.window ?: return@onDispose
+                WindowCompat.getInsetsController(w, view)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    LaunchedEffect(activeTab.id, activeTab.editorState.isReadMode) {
+        if (!activeTab.editorState.isReadMode) {
+            isFullscreen = false
+        }
+    }
+    BackHandler(enabled = isFullscreen) {
+        isFullscreen = false
+    }
+
+    fun toggleFav(uriKey: String) {
+        favorites = toggleFavorite(favorites, uriKey)
+        saveFavorites(prefs, favorites)
+    }
+
+    fun saveTabScroll(tab: EditorTab) {
+        val key = tabKey(tab) ?: return
+        val listState = listStates[tab.id] ?: return
+        scrollStore.save(
+            key = key,
+            blockIndex = listState.firstVisibleItemIndex,
+            scrollOffsetPx = listState.firstVisibleItemScrollOffset,
+            contentHash = contentFingerprint(tab.editorState.text()),
+        )
+    }
+
+    fun persistAllScrollPositions() {
+        for (tab in tabManager.tabs) {
+            saveTabScroll(tab)
+        }
+        saveScrollPositions(prefs, scrollStore)
+    }
+
+    fun maybeRefreshWidgetsForUri(savedUri: Uri) {
+        val dailyMode = runCatching { prefs.getBoolean(PREF_WIDGET_DAILY_MODE, false) }.getOrDefault(false)
+        val pinnedUri = runCatching { prefs.getString(PREF_WIDGET_URI, null) }.getOrNull()
+        if (dailyMode || pinnedUri == savedUri.toString()) {
+            updateAllJotWidgets(context)
+        }
+    }
 
     fun rememberRecent(uri: String, name: String) {
         recentFiles = pushRecentFile(recentFiles, RecentFile(uri, name))
@@ -425,8 +509,12 @@ private fun EditorHostScreen(
     fun flushTab(tab: EditorTab): Boolean {
         val session = tab.session
         if (session != null) {
-            val failed = runCatching { session.saveIfChanged(tab.editorState.text()) }.isFailure
+            val result = runCatching { session.saveIfChanged(tab.editorState.text()) }
+            val failed = result.isFailure
             tabManager.updateSaveState(tab.id, failed)
+            if (result.getOrDefault(false)) {
+                maybeRefreshWidgetsForUri(session.uri)
+            }
             return !failed
         }
         val text = tab.editorState.text()
@@ -447,8 +535,12 @@ private fun EditorHostScreen(
         val session = tab.session
         val text = precomputedText ?: withContext(Dispatchers.Main.immediate) { tab.editorState.text() }
         if (session != null) {
-            val failed = runCatching { withContext(Dispatchers.IO) { session.saveIfChanged(text) } }.isFailure
+            val result = runCatching { withContext(Dispatchers.IO) { session.saveIfChanged(text) } }
+            val failed = result.isFailure
             withContext(Dispatchers.Main.immediate) { tabManager.updateSaveState(tab.id, failed) }
+            if (result.getOrDefault(false)) {
+                maybeRefreshWidgetsForUri(session.uri)
+            }
             return !failed
         }
         if (text.isNotBlank()) {
@@ -470,8 +562,12 @@ private fun EditorHostScreen(
         if (session != null) {
             delay(AUTOSAVE_DELAY_MS)
             val text = activeTab.editorState.text()
-            val failed = runCatching { withContext(Dispatchers.IO) { session.saveIfChanged(text) } }.isFailure
+            val result = runCatching { withContext(Dispatchers.IO) { session.saveIfChanged(text) } }
+            val failed = result.isFailure
             tabManager.updateSaveState(activeTab.id, failed)
+            if (result.getOrDefault(false)) {
+                maybeRefreshWidgetsForUri(session.uri)
+            }
         } else {
             delay(AUTOSAVE_DELAY_MS)
             val text = activeTab.editorState.text()
@@ -513,6 +609,7 @@ private fun EditorHostScreen(
             if (event == Lifecycle.Event.ON_STOP) {
                 val snapshots = tabManager.tabs.toList().map { it to it.editorState.text() }
                 persistSessionTabs()
+                persistAllScrollPositions()
                 stopFlushScope.launch {
                     for ((tab, text) in snapshots) {
                         flushTabAsync(tab, text)
@@ -521,7 +618,10 @@ private fun EditorHostScreen(
             }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose {
+            persistAllScrollPositions()
+            lifecycle.removeObserver(observer)
+        }
     }
 
     val scope = rememberCoroutineScope()
@@ -679,6 +779,8 @@ private fun EditorHostScreen(
         if (existing != null) {
             val current = tabManager.activeTab
             if (existing.id != current.id) {
+                saveTabScroll(current)
+                saveScrollPositions(prefs, scrollStore)
                 flushTab(current)
             }
             tabManager.select(existing.id)
@@ -702,8 +804,11 @@ private fun EditorHostScreen(
                 return@launch
             }
             val (name, text) = loaded
+            val current = tabManager.activeTab
+            saveTabScroll(current)
+            saveScrollPositions(prefs, scrollStore)
             // Não troca de arquivo se o anterior não gravou — senão o erro some da vista.
-            if (!flushTab(tabManager.activeTab)) return@launch
+            if (!flushTab(current)) return@launch
             val newSession = FileSession(context.contentResolver, uri, lastSaved = text)
             val created = tabManager.openOrFocus(key, name, text, newSession, replaceInitialBlank = true)
             created.editorState.applyPreferences(prefsState)
@@ -816,6 +921,12 @@ private fun EditorHostScreen(
         }
     }
 
+    fun copyPlainText(text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("JotMD", text))
+        notice = s.copied
+    }
+
     // "Copiar como" do Typora: seleção/bloco focado ou, sem foco, o documento inteiro.
     // HTML vai como código-fonte no texto (igual ao Typora) e como htmlText para apps ricos.
     fun copyAs(asHtml: Boolean = false, convert: (String) -> String) {
@@ -842,6 +953,8 @@ private fun EditorHostScreen(
     var root by remember { mutableStateOf(prefs.getString(PREF_ROOT, null)?.let(Uri::parse)) }
     var nodes by remember { mutableStateOf(emptyList<DocNode>()) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    var tabletSidebarOpen by remember { mutableStateOf(true) }
+    var isTabletSidebar by remember { mutableStateOf(false) }
     var drawerTab by remember { mutableStateOf(DrawerTab.FILES) }
     var fileDialog by remember { mutableStateOf<FileDialogState?>(null) }
 
@@ -905,6 +1018,7 @@ private fun EditorHostScreen(
             }.onSuccess { (session, name) ->
                 tabManager.bindFile(targetTab.id, uri.toString(), name, session)
                 persistSessionTabs()
+                maybeRefreshWidgetsForUri(uri)
                 root?.let { refreshTree(it) }
                 notice = "${s.savedNotice}: $name"
             }
@@ -914,9 +1028,10 @@ private fun EditorHostScreen(
     // Relista ao trocar a raiz e a cada abertura do painel (arquivos mudam fora
     // do app) e sincroniza o índice — que só relê arquivo com data alterada,
     // então isso também pega o que o próprio autosave gravou.
-    LaunchedEffect(root, drawerState.isOpen) {
+    val sidebarVisible = !isFullscreen && if (isTabletSidebar) tabletSidebarOpen else drawerState.isOpen
+    LaunchedEffect(root, sidebarVisible) {
         val r = root ?: return@LaunchedEffect
-        if (!drawerState.isOpen && nodes.isNotEmpty()) return@LaunchedEffect
+        if (!sidebarVisible && nodes.isNotEmpty()) return@LaunchedEffect
         refreshTree(r)
     }
 
@@ -945,7 +1060,11 @@ private fun EditorHostScreen(
                 query = "#" + uri.removePrefix(TAG_URI)
                 drawerTab = DrawerTab.FILES
                 keyboardController?.hide()
-                scope.launch { drawerState.open() }
+                if (isTabletSidebar) {
+                    tabletSidebarOpen = true
+                } else {
+                    scope.launch { drawerState.open() }
+                }
             }
             uri.startsWith(FOOTNOTE_URI) -> {
                 val id = uri.removePrefix(FOOTNOTE_URI)
@@ -970,6 +1089,8 @@ private fun EditorHostScreen(
     fun selectTab(tab: EditorTab) {
         val current = tabManager.activeTab
         if (tab.id != current.id) {
+            saveTabScroll(current)
+            saveScrollPositions(prefs, scrollStore)
             flushTab(current)
             tabManager.select(tab.id)
             notice = null
@@ -979,11 +1100,14 @@ private fun EditorHostScreen(
     fun closeTab(tab: EditorTab) {
         val wasActive = tab.id == tabManager.activeTab.id
         val draftToDelete = tab.draftId
+        saveTabScroll(tab)
+        saveScrollPositions(prefs, scrollStore)
         val closed = tabManager.close(tab.id, emptyTitle = s.untitled) { t ->
             if (t.session != null) flushTab(t) else true
         }
         if (closed) {
             listStates.remove(tab.id)
+            restoredScrollTabIds.remove(tab.id)
             if (draftToDelete != null) {
                 scope.launch(Dispatchers.IO) {
                     draftRepo.deleteDraft(draftToDelete)
@@ -995,7 +1119,10 @@ private fun EditorHostScreen(
     }
 
     fun newTab() {
-        flushTab(tabManager.activeTab)
+        val current = tabManager.activeTab
+        saveTabScroll(current)
+        saveScrollPositions(prefs, scrollStore)
+        flushTab(current)
         val created = tabManager.newEmptyTab(title = s.untitled)
         created.editorState.applyPreferences(prefsState)
         notice = null
@@ -1009,14 +1136,110 @@ private fun EditorHostScreen(
     fun openDrawerOn(tab: DrawerTab) {
         drawerTab = tab
         keyboardController?.hide()
-        scope.launch { drawerState.open() }
+        if (isTabletSidebar) {
+            tabletSidebarOpen = true
+        } else {
+            scope.launch { drawerState.open() }
+        }
+    }
+
+    fun closeDrawerIfOverlay() {
+        if (!isTabletSidebar) {
+            scope.launch { drawerState.close() }
+        }
+    }
+
+    fun openOrCreateDailyNote() {
+        val r = root ?: run {
+            notice = s.chooseFolder
+            pickRoot.launch(null)
+            return
+        }
+        scope.launch {
+            val filename = dailyNoteFilename()
+            val existing = nodes
+                .filter { !it.isDir && it.name.equals(filename, ignoreCase = true) }
+                .minByOrNull { it.depth }
+                ?: withContext(Dispatchers.IO) {
+                    listMarkdownTree(context.contentResolver, r, includeEmptyDirs = true)
+                        .filter { !it.isDir && it.name.equals(filename, ignoreCase = true) }
+                        .minByOrNull { it.depth }
+                }
+            if (existing != null) {
+                openUri(DocumentsContract.buildDocumentUriUsingTree(r, existing.docId))
+                closeDrawerIfOverlay()
+                return@launch
+            }
+            val initialContent = dailyNoteInitialContent()
+            val rootDocId = DocumentsContract.getTreeDocumentId(r)
+            val created = withContext(Dispatchers.IO) {
+                val node = createMarkdownFile(context.contentResolver, r, rootDocId, filename)
+                    ?: return@withContext null
+                val uri = DocumentsContract.buildDocumentUriUsingTree(r, node.docId)
+                val ok = runCatching {
+                    FileSession(context.contentResolver, uri, lastSaved = "\u0000")
+                        .saveIfChanged(initialContent)
+                }.isSuccess
+                if (ok) node else null
+            }
+            if (created == null) {
+                notice = s.saveError
+            } else {
+                refreshTree(r)
+                val createdUri = DocumentsContract.buildDocumentUriUsingTree(r, created.docId)
+                openUri(createdUri)
+                maybeRefreshWidgetsForUri(createdUri)
+                closeDrawerIfOverlay()
+            }
+        }
+    }
+
+    fun createNoteFromTemplate(r: Uri, templateNode: DocNode, rawTitle: String) {
+        scope.launch {
+            val templateUri = DocumentsContract.buildDocumentUriUsingTree(r, templateNode.docId)
+            val templateText = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(templateUri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+            }
+            if (templateText == null) {
+                notice = s.importError
+                return@launch
+            }
+            val noteTitle = rawTitle.trim().ifEmpty {
+                templateNode.name.substringBeforeLast('.').ifBlank { s.untitled }
+            }
+            val expanded = expandTemplate(templateText, title = noteTitle)
+            val rootDocId = DocumentsContract.getTreeDocumentId(r)
+            val created = withContext(Dispatchers.IO) {
+                val node = createMarkdownFile(context.contentResolver, r, rootDocId, noteTitle)
+                    ?: return@withContext null
+                val uri = DocumentsContract.buildDocumentUriUsingTree(r, node.docId)
+                val ok = runCatching {
+                    FileSession(context.contentResolver, uri, lastSaved = "\u0000")
+                        .saveIfChanged(expanded)
+                }.isSuccess
+                if (ok) node else null
+            }
+            if (created == null) {
+                notice = s.saveError
+            } else {
+                refreshTree(r)
+                openUri(DocumentsContract.buildDocumentUriUsingTree(r, created.docId))
+                closeDrawerIfOverlay()
+            }
+        }
     }
 
     // Modo leitura é por aba (estado do EditorState); ao entrar, recolhe o teclado.
     fun toggleReadMode() {
         val editor = tabManager.activeTab.editorState
         editor.toggleReadMode()
-        if (editor.isReadMode) keyboardController?.hide()
+        if (editor.isReadMode) {
+            keyboardController?.hide()
+        } else {
+            isFullscreen = false
+        }
     }
 
     // Atalhos de arquivo/exibição do Typora (DESIGN.md §7) para teclado físico.
@@ -1040,6 +1263,8 @@ private fun EditorHostScreen(
             }
             AppShortcut.NEXT_TAB, AppShortcut.PREV_TAB -> {
                 if (tabManager.tabs.size < 2) return false
+                saveTabScroll(tab)
+                saveScrollPositions(prefs, scrollStore)
                 flushTab(tab)
                 tabManager.selectRelative(if (shortcut == AppShortcut.NEXT_TAB) 1 else -1)
                 notice = null
@@ -1052,7 +1277,10 @@ private fun EditorHostScreen(
                 findFocusNonce++
             }
             AppShortcut.PREFERENCES -> showPrefsDialog = true
-            AppShortcut.TOGGLE_SIDEBAR -> if (drawerState.isOpen) {
+            AppShortcut.TOGGLE_SIDEBAR -> if (isTabletSidebar) {
+                if (!tabletSidebarOpen) keyboardController?.hide()
+                tabletSidebarOpen = !tabletSidebarOpen
+            } else if (drawerState.isOpen) {
                 scope.launch { drawerState.close() }
             } else {
                 openDrawerOn(drawerTab)
@@ -1083,8 +1311,563 @@ private fun EditorHostScreen(
         return runShortcut(shortcut)
     }
 
-    ModalNavigationDrawer(
+    val autocompleteNotes = remember(nodes, tabManager.tabs.map { it.title }, s.untitled) {
+        buildList {
+            for (node in nodes) {
+                if (!node.isDir && isMarkdownName(node.name)) {
+                    add(node.name.substringBeforeLast('.'))
+                }
+            }
+            for (tab in tabManager.tabs) {
+                val base = tab.title.substringBeforeLast('.').trim()
+                if (base.isNotEmpty() && base != s.untitled) {
+                    add(base)
+                }
+            }
+        }.distinct()
+    }
+    val autocompleteTags = remember(tabManager.tabs.map { it.id to it.editorState.doc }) {
+        tabManager.tabs.asSequence()
+            .flatMap { tab ->
+                val text = tab.editorState.text()
+                val fmTags = frontMatterOf(text)?.tags.orEmpty().asSequence()
+                val bodyTags = tagsIn(text).asSequence()
+                fmTags + bodyTags
+            }
+            .map { it.trim().removePrefix("#") }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+    }
+
+    val favoriteEntries = remember(favorites, nodes, root, tabManager.tabs.map { it.id to it.title }) {
+        val byUri = LinkedHashMap<String, String>()
+        val r = root
+        if (r != null) {
+            for (node in nodes) {
+                if (!node.isDir) {
+                    val u = DocumentsContract.buildDocumentUriUsingTree(r, node.docId).toString()
+                    if (u in favorites) byUri[u] = node.name
+                }
+            }
+        }
+        for (tab in tabManager.tabs) {
+            val u = tabKey(tab) ?: continue
+            if (u in favorites && u !in byUri) {
+                byUri[u] = tab.title
+            }
+        }
+        favorites.mapNotNull { u -> byUri[u]?.let { name -> u to name } }
+    }
+
+    @Composable
+    fun SidebarPanelContent(modifier: Modifier = Modifier) {
+        SidebarContent(
+            modifier = modifier,
+            root = root,
+            nodes = nodes,
+            hits = hits,
+            query = query,
+            onQueryChange = { query = it },
+            drawerTab = drawerTab,
+            onDrawerTabChange = { drawerTab = it },
+            activeTab = activeTab,
+            favorites = favorites,
+            favoriteEntries = favoriteEntries,
+            listStateForActive = listStates[activeTab.id],
+            collapsedOutline = collapsedOutline,
+            onPickRoot = { pickRoot.launch(null) },
+            onCreateNoteInRoot = {
+                val r = root ?: return@SidebarContent
+                val rootDocId = DocumentsContract.getTreeDocumentId(r)
+                fileDialog = FileDialogState.CreateNote(rootDocId, parentLabel = null)
+            },
+            onCreateFolderInRoot = {
+                val r = root ?: return@SidebarContent
+                val rootDocId = DocumentsContract.getTreeDocumentId(r)
+                fileDialog = FileDialogState.CreateFolder(rootDocId)
+            },
+            onDailyNote = { openOrCreateDailyNote() },
+            onOpenTemplates = { showTemplatesDialog = true },
+            onOpenUri = { uri ->
+                openUri(uri)
+                closeDrawerIfOverlay()
+            },
+            onToggleFavorite = { uriKey -> toggleFav(uriKey) },
+            onFileDialog = { fileDialog = it },
+            onScrollToBlock = { blockIndex ->
+                activeTab.editorState.focusBlockIndex(blockIndex)
+                scope.launch {
+                    listStates[activeTab.id]?.animateScrollToItem(blockIndex)
+                    closeDrawerIfOverlay()
+                }
+            },
+            onOpenWordCount = { showWordCountDialog = true },
+        )
+    }
+
+    @Composable
+    fun EditorMainPane(modifier: Modifier = Modifier) {
+        Column(modifier) {
+            if (!isFullscreen) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val maxControlsWidth = (maxWidth - 200.dp).coerceAtLeast(130.dp)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                if (isTabletSidebar) {
+                                    if (!tabletSidebarOpen) keyboardController?.hide()
+                                    tabletSidebarOpen = !tabletSidebarOpen
+                                } else {
+                                    keyboardController?.hide()
+                                    scope.launch { drawerState.open() }
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) { Text(s.folder) }
+                        Row(
+                            Modifier.weight(1f).padding(start = 4.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = activeTab.title,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (activeTab.saveFailed) {
+                                Text(
+                                    s.saveError,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                            notice?.let {
+                                Text(
+                                    it,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(start = 6.dp).widthIn(max = 120.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Row(
+                            Modifier
+                                .widthIn(max = maxControlsWidth)
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            ModeToggleChip(
+                                label = s.source,
+                                active = activeTab.editorState.isSourceMode,
+                                onClick = { activeTab.editorState.toggleSourceMode() },
+                            )
+                            ModeToggleChip(
+                                label = s.focus,
+                                active = activeTab.editorState.isFocusMode,
+                                onClick = { activeTab.editorState.toggleFocusMode() },
+                            )
+                            val reading = activeTab.editorState.isReadMode
+                            ModeChip(
+                                active = reading,
+                                onClick = { toggleReadMode() },
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (reading) s.editMode else s.readMode
+                                    role = Role.Button
+                                },
+                            ) { fg ->
+                                ReadModeIcon(
+                                    isReadMode = reading,
+                                    tint = fg,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            if (reading) {
+                                ModeToggleChip(
+                                    label = s.fullscreen,
+                                    active = isFullscreen,
+                                    onClick = { isFullscreen = !isFullscreen },
+                                )
+                            }
+                            ModeToggleChip(
+                                label = s.smartPaste,
+                                active = false,
+                                onClick = { smartPaste() },
+                            )
+                            ModeToggleChip(
+                                label = s.table,
+                                active = false,
+                                onClick = {
+                                    val tab = tabManager.activeTab
+                                    if (tab.editorState.insertTable()) {
+                                        notice = null
+                                    } else if (tab.editorState.focusedId == null) {
+                                        notice = s.tapBlockForTable
+                                    }
+                                },
+                            )
+                            TextButton(
+                                onClick = { showFindBar = !showFindBar },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) { Text(s.find) }
+                        }
+                        Box {
+                            TextButton(
+                                onClick = { showMoreMenu = true },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) { Text("⋮") }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(s.open) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        open.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.recentFiles) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showRecentDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.dailyNote) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        openOrCreateDailyNote()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.templates) },
+                                    enabled = root != null,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showTemplatesDialog = true
+                                        root?.let { r -> scope.launch { refreshTree(r) } }
+                                    },
+                                )
+                                val activeUriStr = tabKey(activeTab)
+                                if (activeUriStr != null) {
+                                    val isFav = activeUriStr in favorites
+                                    DropdownMenuItem(
+                                        text = { Text(if (isFav) s.unfavorite else s.favorite) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            toggleFav(activeUriStr)
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(s.saveAs) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        val base = activeTab.title.substringBeforeLast('.').ifBlank { s.untitled }
+                                        saveAsLauncher.launch("$base.md")
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.importAction) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        importDocLauncher.launch(
+                                            arrayOf(
+                                                "text/html",
+                                                "application/xhtml+xml",
+                                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                "application/epub+zip",
+                                                "*/*",
+                                            ),
+                                        )
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.html) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        val base = activeTab.title.substringBeforeLast('.').ifBlank { "documento" }
+                                        exportHtmlLauncher.launch("$base.html")
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.pdf) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        val base = activeTab.title.substringBeforeLast('.').ifBlank { "documento" }
+                                        exportPdfLauncher.launch("$base.pdf")
+                                    },
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(s.pinToWidget) },
+                                    enabled = activeTab.session?.uri != null,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        val uriStr = activeTab.session?.uri?.toString() ?: return@DropdownMenuItem
+                                        prefs.edit()
+                                            .putString(PREF_WIDGET_URI, uriStr)
+                                            .putString(PREF_WIDGET_TITLE, activeTab.title.substringBeforeLast('.'))
+                                            .putBoolean(PREF_WIDGET_DAILY_MODE, false)
+                                            .apply()
+                                        updateAllJotWidgets(context)
+                                        notice = s.widgetPinned
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.widgetDailyMode) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        prefs.edit()
+                                            .putBoolean(PREF_WIDGET_DAILY_MODE, true)
+                                            .apply()
+                                        updateAllJotWidgets(context)
+                                        notice = s.widgetDailyMode
+                                    },
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(s.copyAsMarkdown) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        copyAs { it }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.copyAsHtml) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        copyAs(asHtml = true) { markdownToHtmlFragment(it) }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.copyAsPlainText) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        copyAs { markdownToPlainText(it) }
+                                    },
+                                )
+                                val editor = activeTab.editorState
+                                val canInsertParagraph = editor.focusedId != null && !editor.isReadMode
+                                DropdownMenuItem(
+                                    text = { Text(s.insertParagraphBefore) },
+                                    enabled = canInsertParagraph,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        editor.insertParagraph(before = true)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.insertParagraphAfter) },
+                                    enabled = canInsertParagraph,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        editor.insertParagraph(before = false)
+                                    },
+                                )
+                                // Só compõe com o menu aberto: detectar o final de linha aqui não pesa na edição.
+                                val ending = detectLineEnding(editor.text())
+                                val otherEnding = if (ending == LineEnding.LF) LineEnding.CRLF else LineEnding.LF
+                                DropdownMenuItem(
+                                    text = { Text("${s.lineEndings}: ${ending.label} → ${otherEnding.label}") },
+                                    enabled = !editor.isReadMode,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        // replaceAll é a troca do documento inteiro com desfazer (Ctrl+Z volta).
+                                        if (editor.replaceAll("\\r?\\n", otherEnding.sequence, regex = true) > 0) {
+                                            notice = "${s.lineEndings}: ${otherEnding.label}"
+                                        }
+                                    },
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("${s.theme}: ${prefsState.themePreset.displayName}") },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        val entries = MdThemePreset.entries
+                                        val next = entries[(prefsState.themePreset.ordinal + 1) % entries.size]
+                                        onUpdatePrefs(prefsState.copy(themePreset = next))
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.preferences) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showPrefsDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.recoverDrafts) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        scope.launch {
+                                            val drafts = withContext(Dispatchers.IO) { draftRepo.loadDrafts() }
+                                            var recoveredCount = 0
+                                            for (d in drafts.reversed()) {
+                                                if (tabManager.tabs.none { it.draftId == d.id }) {
+                                                    val created = tabManager.openOrFocus(
+                                                        key = null,
+                                                        title = d.title.ifBlank { s.untitled },
+                                                        text = d.content,
+                                                        draftId = d.id,
+                                                        replaceInitialBlank = true,
+                                                    )
+                                                    created.editorState.applyPreferences(prefsState)
+                                                    recoveredCount++
+                                                }
+                                            }
+                                            if (recoveredCount == 0) {
+                                                notice = s.nothingFound
+                                            }
+                                        }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.about) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showAboutDialog = true
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (showFindBar) {
+                    HorizontalDivider()
+                    AndroidNoteFindBar(
+                        findQuery = findQuery,
+                        replaceQuery = replaceQuery,
+                        caseSensitive = caseSensitive,
+                        wholeWord = wholeWord,
+                        regex = findRegex,
+                        regexValid = regexValid,
+                        matchIndex = matchCursor,
+                        matchCount = docMatches.size,
+                        onFindChange = {
+                            findQuery = it
+                            matchCursor = 0
+                        },
+                        onReplaceChange = { replaceQuery = it },
+                        onToggleCaseSensitive = {
+                            caseSensitive = !caseSensitive
+                            matchCursor = 0
+                        },
+                        onToggleWholeWord = {
+                            wholeWord = !wholeWord
+                            matchCursor = 0
+                        },
+                        onToggleRegex = {
+                            findRegex = !findRegex
+                            matchCursor = 0
+                        },
+                        onPrev = { jumpToMatch(matchCursor - 1) },
+                        onNext = { jumpToMatch(matchCursor + 1) },
+                        onReplaceCurrent = {
+                            val match = docMatches.getOrNull(matchCursor)
+                            if (match != null && activeTab.editorState.replaceMatch(match, replaceQuery)) {
+                                notice = s.replacedCount(1)
+                            }
+                        },
+                        onReplaceAll = {
+                            if (regexValid) {
+                                val replaced = activeTab.editorState.replaceAll(
+                                    query = findQuery,
+                                    replacement = replaceQuery,
+                                    caseSensitive = caseSensitive,
+                                    wholeWord = wholeWord,
+                                    regex = findRegex,
+                                )
+                                notice = s.replacedCount(replaced)
+                            }
+                        },
+                        onClose = { showFindBar = false },
+                        findFocus = findFocus,
+                        replaceFocus = replaceFocus,
+                    )
+                }
+                HorizontalDivider()
+                TabBar(
+                    tabs = tabManager.tabs,
+                    activeTabId = activeTab.id,
+                    listState = tabRowState,
+                    onSelect = { tab -> selectTab(tab) },
+                    onClose = { tab -> closeTab(tab) },
+                    onNewTab = { newTab() },
+                )
+                HorizontalDivider()
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+                    key(activeTab.id) {
+                        val listState = remember(activeTab.id) {
+                            listStates.getOrPut(activeTab.id) { LazyListState() }
+                        }
+                        LaunchedEffect(activeTab.id) {
+                            if (restoredScrollTabIds.add(activeTab.id)) {
+                                val tabUriKey = tabKey(activeTab)
+                                if (tabUriKey != null) {
+                                    val pos = scrollStore.restore(
+                                        tabUriKey,
+                                        contentFingerprint(activeTab.editorState.text()),
+                                    )
+                                    if (pos != null && pos.blockIndex in activeTab.editorState.doc.blocks.indices) {
+                                        listState.scrollToItem(pos.blockIndex, pos.scrollOffsetPx)
+                                    }
+                                }
+                            }
+                        }
+                        EditorScreen(
+                            activeTab.editorState,
+                            Modifier.fillMaxSize(),
+                            listState = listState,
+                            autoFocusIfEmpty = sessionRestored,
+                            onCopyCode = { code -> copyPlainText(code) },
+                            autocompleteNotes = autocompleteNotes,
+                            autocompleteTags = autocompleteTags,
+                        )
+                    }
+                }
+                if (isFullscreen) {
+                    Surface(
+                        onClick = { isFullscreen = false },
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                RoundedCornerShape(20.dp),
+                            ),
+                    ) {
+                        Text(
+                            text = s.exitFullscreen,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
+            .fillMaxSize()
             // No Android o teclado virtual vê a tecla antes da view e engole Ctrl+dígito
             // (armadilha 14); por isso Ctrl/Alt/F-keys são interceptados antes dele.
             .onPreInterceptKeyBeforeSoftKeyboard { event ->
@@ -1092,617 +1875,58 @@ private fun EditorHostScreen(
                     handleShortcutKey(event)
             }
             .onPreviewKeyEvent { event -> handleShortcutKey(event) },
-        drawerState = drawerState,
-        // Arrastar na borda brigaria com seleção de texto; o painel abre pelo botão.
-        gesturesEnabled = drawerState.isOpen,
-        drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier.imePadding(),
-                drawerContainerColor = MdTokens.sidebarBackground,
-                drawerContentColor = MdTokens.text,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    DrawerTabButton(
-                        label = s.files,
-                        selected = drawerTab == DrawerTab.FILES,
-                        onClick = { drawerTab = DrawerTab.FILES },
-                        modifier = Modifier.weight(1f),
-                    )
-                    DrawerTabButton(
-                        label = s.outline,
-                        selected = drawerTab == DrawerTab.OUTLINE,
-                        onClick = { drawerTab = DrawerTab.OUTLINE },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                HorizontalDivider(color = MdTokens.ruleColor)
-                if (drawerTab == DrawerTab.FILES) {
-                    TextButton(onClick = { pickRoot.launch(null) }) {
-                        Text(if (root == null) s.chooseFolder else s.changeFolder)
-                    }
-                    if (root != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    val r = root ?: return@TextButton
-                                    val rootDocId = DocumentsContract.getTreeDocumentId(r)
-                                    fileDialog = FileDialogState.CreateNote(rootDocId, parentLabel = null)
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                            ) { Text(s.addNote) }
-                            TextButton(
-                                onClick = {
-                                    val r = root ?: return@TextButton
-                                    val rootDocId = DocumentsContract.getTreeDocumentId(r)
-                                    fileDialog = FileDialogState.CreateFolder(rootDocId)
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                            ) { Text(s.addFolder) }
-                        }
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            placeholder = { Text(s.find) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
-                    }
-                    HorizontalDivider(color = MdTokens.ruleColor)
-                    if (query.isNotBlank()) {
-                        if (hits.isEmpty()) {
-                            Box(Modifier.weight(1f).fillMaxWidth()) {
-                                Text(
-                                    s.nothingFound,
-                                    Modifier.padding(16.dp),
-                                    color = MdTokens.muted,
-                                )
-                            }
-                        } else {
-                            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                                items(hits, key = { it.docId }) { hit ->
-                                    Column(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                val r = root ?: return@clickable
-                                                openUri(DocumentsContract.buildDocumentUriUsingTree(r, hit.docId))
-                                                scope.launch { drawerState.close() }
-                                            }
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    ) {
-                                        Text(hit.name, style = MaterialTheme.typography.titleSmall, color = MdTokens.text)
-                                        val (text, marks) = snippetMarks(hit.snippet)
-                                        Text(
-                                            buildAnnotatedString {
-                                                append(text)
-                                                for (m in marks) {
-                                                    addStyle(SpanStyle(fontWeight = FontWeight.Bold), m.first, m.last + 1)
-                                                }
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MdTokens.muted,
-                                            maxLines = 2,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                            items(nodes, key = { it.docId }) { node ->
-                                val nodeUriStr = root?.let { r ->
-                                    DocumentsContract.buildDocumentUriUsingTree(r, node.docId).toString()
-                                }
-                                val isOpenActive = !node.isDir && nodeUriStr != null && tabKey(activeTab) == nodeUriStr
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(IntrinsicSize.Min)
-                                        .background(
-                                            if (isOpenActive) MdTokens.activeItemBackground else Color.Transparent,
-                                        )
-                                        .clickable(enabled = !node.isDir) {
-                                            val r = root ?: return@clickable
-                                            openUri(
-                                                DocumentsContract.buildDocumentUriUsingTree(r, node.docId),
-                                            )
-                                            scope.launch { drawerState.close() }
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(3.dp)
-                                            .fillMaxHeight()
-                                            .background(
-                                                if (isOpenActive) MdTokens.activeItemBorder else Color.Transparent,
-                                            ),
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(
-                                                start = (13 + 16 * node.depth).dp,
-                                                top = 4.dp,
-                                                end = 8.dp,
-                                                bottom = 4.dp,
-                                            ),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = if (node.isDir) node.name + "/" else node.name,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = if (isOpenActive) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (node.isDir) MdTokens.muted else MdTokens.text,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
-                                        )
-                                        if (node.isDir) {
-                                            DrawerNodeActionButton(label = "+") {
-                                                fileDialog = FileDialogState.CreateNote(
-                                                    parentDocId = node.docId,
-                                                    parentLabel = node.name,
-                                                )
-                                            }
-                                        }
-                                        DrawerNodeActionButton(label = "✎") {
-                                            fileDialog = FileDialogState.Rename(node)
-                                        }
-                                        DrawerNodeActionButton(label = "×") {
-                                            fileDialog = FileDialogState.Delete(node)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    val outline = remember(activeTab.id, activeTab.editorState.doc) {
-                        outlineOf(activeTab.editorState.doc)
-                    }
-                    if (outline.isEmpty()) {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            Text(
-                                s.noHeadings,
-                                Modifier.padding(16.dp),
-                                color = MdTokens.muted,
-                            )
-                        }
-                    } else {
-                        // "Highlight Current Header": bloco focado ou, sem foco, o primeiro visível.
-                        val editor = activeTab.editorState
-                        val focusedIndex = editor.focusedId?.let { fid -> editor.doc.blocks.indexOfFirst { it.id == fid } }
-                        val cursorBlock = focusedIndex?.takeIf { it >= 0 }
-                            ?: listStates[activeTab.id]?.firstVisibleItemIndex ?: 0
-                        val current = currentOutlineEntry(outline, cursorBlock)
-                        val collapsed = collapsedOutline[activeTab.id].orEmpty()
-                        val visible = remember(outline, collapsed) { visibleOutlineEntries(outline, collapsed) }
-                        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                            items(visible, key = { "${outline[it].blockId.v}:${outline[it].blockIndex}" }) { i ->
-                                val entry = outline[i]
-                                val isCurrent = i == current
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(IntrinsicSize.Min)
-                                        .background(if (isCurrent) MdTokens.activeItemBackground else Color.Transparent),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .width(3.dp)
-                                            .fillMaxHeight()
-                                            .background(if (isCurrent) MdTokens.activeItemBorder else Color.Transparent),
-                                    )
-                                    Spacer(Modifier.width(((entry.level - 1) * 14).dp))
-                                    if (outlineHasChildren(outline, i)) {
-                                        OutlineToggle(expanded = i !in collapsed) {
-                                            val set = collapsedOutline[activeTab.id].orEmpty()
-                                            collapsedOutline[activeTab.id] = if (i in set) set - i else set + i
-                                        }
-                                    } else {
-                                        Spacer(Modifier.width(28.dp))
-                                    }
-                                    Text(
-                                        text = entry.title,
-                                        style = if (entry.level <= 2) {
-                                            MaterialTheme.typography.titleSmall
-                                        } else {
-                                            MaterialTheme.typography.bodyMedium
-                                        },
-                                        fontWeight = if (isCurrent) FontWeight.SemiBold else null,
-                                        color = MdTokens.text,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable {
-                                                activeTab.editorState.focusBlockIndex(entry.blockIndex)
-                                                scope.launch {
-                                                    listStates[activeTab.id]?.animateScrollToItem(entry.blockIndex)
-                                                    drawerState.close()
-                                                }
-                                            }
-                                            .padding(top = 10.dp, end = 16.dp, bottom = 10.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                val stats = remember(activeTab.id, activeTab.editorState.doc) {
-                    docStatsOf(activeTab.editorState.doc)
-                }
-                HorizontalDivider(color = MdTokens.ruleColor)
-                Text(
-                    text = s.wordCountSummary(stats.words, stats.chars, stats.readingTimeMinutes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MdTokens.muted,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showWordCountDialog = true }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-        },
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .safeDrawingPadding(),
-        ) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val maxControlsWidth = (maxWidth - 200.dp).coerceAtLeast(130.dp)
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = {
-                            keyboardController?.hide()
-                            scope.launch { drawerState.open() }
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                    ) { Text(s.folder) }
-                    Row(
-                        Modifier.weight(1f).padding(start = 4.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+        val wideLayout = maxWidth >= 840.dp
+        SideEffect { isTabletSidebar = wideLayout }
+
+        if (wideLayout) {
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .safeDrawingPadding(),
+            ) {
+                if (tabletSidebarOpen && !isFullscreen) {
+                    Surface(
+                        modifier = Modifier
+                            .width(280.dp)
+                            .fillMaxHeight()
+                            .imePadding(),
+                        color = MdTokens.sidebarBackground,
+                        contentColor = MdTokens.text,
                     ) {
-                        Text(
-                            text = activeTab.title,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (activeTab.saveFailed) {
-                            Text(
-                                s.saveError,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
-                        }
-                        notice?.let {
-                            Text(
-                                it,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(start = 6.dp).widthIn(max = 120.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        SidebarPanelContent(Modifier.fillMaxSize())
                     }
-                    Row(
+                    Box(
                         Modifier
-                            .widthIn(max = maxControlsWidth)
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        ModeToggleChip(
-                            label = s.source,
-                            active = activeTab.editorState.isSourceMode,
-                            onClick = { activeTab.editorState.toggleSourceMode() },
-                        )
-                        ModeToggleChip(
-                            label = s.focus,
-                            active = activeTab.editorState.isFocusMode,
-                            onClick = { activeTab.editorState.toggleFocusMode() },
-                        )
-                        val reading = activeTab.editorState.isReadMode
-                        ModeChip(
-                            active = reading,
-                            onClick = { toggleReadMode() },
-                            modifier = Modifier.semantics {
-                                contentDescription = if (reading) s.editMode else s.readMode
-                                role = Role.Button
-                            },
-                        ) { fg ->
-                            ReadModeIcon(
-                                isReadMode = reading,
-                                tint = fg,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        ModeToggleChip(
-                            label = s.smartPaste,
-                            active = false,
-                            onClick = { smartPaste() },
-                        )
-                        ModeToggleChip(
-                            label = s.table,
-                            active = false,
-                            onClick = {
-                                val tab = tabManager.activeTab
-                                if (tab.editorState.insertTable()) {
-                                    notice = null
-                                } else if (tab.editorState.focusedId == null) {
-                                    notice = s.tapBlockForTable
-                                }
-                            },
-                        )
-                        TextButton(
-                            onClick = { showFindBar = !showFindBar },
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                        ) { Text(s.find) }
-                    }
-                    Box {
-                        TextButton(
-                            onClick = { showMoreMenu = true },
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                        ) { Text("⋮") }
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(s.open) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    open.launch(arrayOf("text/markdown", "text/plain", "*/*"))
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.recentFiles) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showRecentDialog = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.saveAs) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val base = activeTab.title.substringBeforeLast('.').ifBlank { s.untitled }
-                                    saveAsLauncher.launch("$base.md")
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.importAction) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    importDocLauncher.launch(
-                                        arrayOf(
-                                            "text/html",
-                                            "application/xhtml+xml",
-                                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                            "application/epub+zip",
-                                            "*/*",
-                                        ),
-                                    )
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.html) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val base = activeTab.title.substringBeforeLast('.').ifBlank { "documento" }
-                                    exportHtmlLauncher.launch("$base.html")
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.pdf) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val base = activeTab.title.substringBeforeLast('.').ifBlank { "documento" }
-                                    exportPdfLauncher.launch("$base.pdf")
-                                },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(s.copyAsMarkdown) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    copyAs { it }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.copyAsHtml) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    copyAs(asHtml = true) { markdownToHtmlFragment(it) }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.copyAsPlainText) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    copyAs { markdownToPlainText(it) }
-                                },
-                            )
-                            val editor = activeTab.editorState
-                            val canInsertParagraph = editor.focusedId != null && !editor.isReadMode
-                            DropdownMenuItem(
-                                text = { Text(s.insertParagraphBefore) },
-                                enabled = canInsertParagraph,
-                                onClick = {
-                                    showMoreMenu = false
-                                    editor.insertParagraph(before = true)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.insertParagraphAfter) },
-                                enabled = canInsertParagraph,
-                                onClick = {
-                                    showMoreMenu = false
-                                    editor.insertParagraph(before = false)
-                                },
-                            )
-                            // Só compõe com o menu aberto: detectar o final de linha aqui não pesa na edição.
-                            val ending = detectLineEnding(editor.text())
-                            val otherEnding = if (ending == LineEnding.LF) LineEnding.CRLF else LineEnding.LF
-                            DropdownMenuItem(
-                                text = { Text("${s.lineEndings}: ${ending.label} → ${otherEnding.label}") },
-                                enabled = !editor.isReadMode,
-                                onClick = {
-                                    showMoreMenu = false
-                                    // replaceAll é a troca do documento inteiro com desfazer (Ctrl+Z volta).
-                                    if (editor.replaceAll("\\r?\\n", otherEnding.sequence, regex = true) > 0) {
-                                        notice = "${s.lineEndings}: ${otherEnding.label}"
-                                    }
-                                },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("${s.theme}: ${prefsState.themePreset.displayName}") },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val entries = MdThemePreset.entries
-                                    val next = entries[(prefsState.themePreset.ordinal + 1) % entries.size]
-                                    onUpdatePrefs(prefsState.copy(themePreset = next))
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.preferences) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showPrefsDialog = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.recoverDrafts) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    scope.launch {
-                                        val drafts = withContext(Dispatchers.IO) { draftRepo.loadDrafts() }
-                                        var recoveredCount = 0
-                                        for (d in drafts.reversed()) {
-                                            if (tabManager.tabs.none { it.draftId == d.id }) {
-                                                val created = tabManager.openOrFocus(
-                                                    key = null,
-                                                    title = d.title.ifBlank { s.untitled },
-                                                    text = d.content,
-                                                    draftId = d.id,
-                                                    replaceInitialBlank = true,
-                                                )
-                                                created.editorState.applyPreferences(prefsState)
-                                                recoveredCount++
-                                            }
-                                        }
-                                        if (recoveredCount == 0) {
-                                            notice = s.nothingFound
-                                        }
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(s.about) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showAboutDialog = true
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            if (showFindBar) {
-                HorizontalDivider()
-                AndroidNoteFindBar(
-                    findQuery = findQuery,
-                    replaceQuery = replaceQuery,
-                    caseSensitive = caseSensitive,
-                    wholeWord = wholeWord,
-                    regex = findRegex,
-                    regexValid = regexValid,
-                    matchIndex = matchCursor,
-                    matchCount = docMatches.size,
-                    onFindChange = {
-                        findQuery = it
-                        matchCursor = 0
-                    },
-                    onReplaceChange = { replaceQuery = it },
-                    onToggleCaseSensitive = {
-                        caseSensitive = !caseSensitive
-                        matchCursor = 0
-                    },
-                    onToggleWholeWord = {
-                        wholeWord = !wholeWord
-                        matchCursor = 0
-                    },
-                    onToggleRegex = {
-                        findRegex = !findRegex
-                        matchCursor = 0
-                    },
-                    onPrev = { jumpToMatch(matchCursor - 1) },
-                    onNext = { jumpToMatch(matchCursor + 1) },
-                    onReplaceCurrent = {
-                        val match = docMatches.getOrNull(matchCursor)
-                        if (match != null && activeTab.editorState.replaceMatch(match, replaceQuery)) {
-                            notice = s.replacedCount(1)
-                        }
-                    },
-                    onReplaceAll = {
-                        if (regexValid) {
-                            val replaced = activeTab.editorState.replaceAll(
-                                query = findQuery,
-                                replacement = replaceQuery,
-                                caseSensitive = caseSensitive,
-                                wholeWord = wholeWord,
-                                regex = findRegex,
-                            )
-                            notice = s.replacedCount(replaced)
-                        }
-                    },
-                    onClose = { showFindBar = false },
-                    findFocus = findFocus,
-                    replaceFocus = replaceFocus,
-                )
-            }
-            HorizontalDivider()
-            TabBar(
-                tabs = tabManager.tabs,
-                activeTabId = activeTab.id,
-                listState = tabRowState,
-                onSelect = { tab -> selectTab(tab) },
-                onClose = { tab -> closeTab(tab) },
-                onNewTab = { newTab() },
-            )
-            HorizontalDivider()
-            CompositionLocalProvider(LocalUriHandler provides uriHandler) {
-                key(activeTab.id) {
-                    val listState = remember(activeTab.id) {
-                        listStates.getOrPut(activeTab.id) { LazyListState() }
-                    }
-                    EditorScreen(
-                        activeTab.editorState,
-                        Modifier.weight(1f),
-                        listState = listState,
-                        autoFocusIfEmpty = sessionRestored,
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(MdTokens.ruleColor),
                     )
                 }
+                EditorMainPane(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                // Arrastar na borda brigaria com seleção de texto; o painel abre pelo botão.
+                gesturesEnabled = !isFullscreen && drawerState.isOpen,
+                drawerContent = {
+                    ModalDrawerSheet(
+                        modifier = Modifier.imePadding(),
+                        drawerContainerColor = MdTokens.sidebarBackground,
+                        drawerContentColor = MdTokens.text,
+                    ) {
+                        SidebarPanelContent(Modifier.fillMaxSize())
+                    }
+                },
+            ) {
+                EditorMainPane(
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .safeDrawingPadding(),
+                )
             }
         }
     }
@@ -1725,7 +1949,7 @@ private fun EditorHostScreen(
                             } else {
                                 refreshTree(r)
                                 openUri(DocumentsContract.buildDocumentUriUsingTree(r, created.docId))
-                                drawerState.close()
+                                closeDrawerIfOverlay()
                             }
                         }
                         is FileDialogState.CreateFolder -> {
@@ -1928,9 +2152,414 @@ private fun EditorHostScreen(
         )
     }
 
+    if (showTemplatesDialog) {
+        val r = root
+        val templatesDir = r?.let {
+            nodes.firstOrNull { it.isDir && it.depth == 0 && it.name.equals("Templates", ignoreCase = true) }
+                ?: nodes.firstOrNull { it.isDir && it.name.equals("Templates", ignoreCase = true) }
+        }
+        val templateFiles = if (templatesDir != null) {
+            descendantFilesWithRelativePath(nodes, templatesDir)
+        } else {
+            emptyList()
+        }
+        TemplatesDialog(
+            templates = templateFiles,
+            onDismiss = { showTemplatesDialog = false },
+            onCreateFromTemplate = { templateNode, rawTitle ->
+                showTemplatesDialog = false
+                val targetRoot = r ?: return@TemplatesDialog
+                createNoteFromTemplate(targetRoot, templateNode, rawTitle)
+            },
+        )
+    }
+
     if (showAboutDialog) {
         AboutDialog(onDismiss = { showAboutDialog = false })
     }
+}
+
+@Composable
+private fun SidebarContent(
+    modifier: Modifier,
+    root: Uri?,
+    nodes: List<DocNode>,
+    hits: List<SearchHit>,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    drawerTab: DrawerTab,
+    onDrawerTabChange: (DrawerTab) -> Unit,
+    activeTab: EditorTab,
+    favorites: Set<String>,
+    favoriteEntries: List<Pair<String, String>>,
+    listStateForActive: LazyListState?,
+    collapsedOutline: SnapshotStateMap<Long, Set<Int>>,
+    onPickRoot: () -> Unit,
+    onCreateNoteInRoot: () -> Unit,
+    onCreateFolderInRoot: () -> Unit,
+    onDailyNote: () -> Unit,
+    onOpenTemplates: () -> Unit,
+    onOpenUri: (Uri) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onFileDialog: (FileDialogState) -> Unit,
+    onScrollToBlock: (Int) -> Unit,
+    onOpenWordCount: () -> Unit,
+) {
+    val s = LocalJotStrings.current
+    Column(modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DrawerTabButton(
+                label = s.files,
+                selected = drawerTab == DrawerTab.FILES,
+                onClick = { onDrawerTabChange(DrawerTab.FILES) },
+                modifier = Modifier.weight(1f),
+            )
+            DrawerTabButton(
+                label = s.outline,
+                selected = drawerTab == DrawerTab.OUTLINE,
+                onClick = { onDrawerTabChange(DrawerTab.OUTLINE) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        HorizontalDivider(color = MdTokens.ruleColor)
+        if (drawerTab == DrawerTab.FILES) {
+            TextButton(onClick = onPickRoot) {
+                Text(if (root == null) s.chooseFolder else s.changeFolder)
+            }
+            if (root != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onCreateNoteInRoot,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text(s.addNote) }
+                    TextButton(
+                        onClick = onCreateFolderInRoot,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text(s.addFolder) }
+                    TextButton(
+                        onClick = onDailyNote,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text(s.dailyNote) }
+                    TextButton(
+                        onClick = onOpenTemplates,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) { Text(s.templates) }
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text(s.find) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+            HorizontalDivider(color = MdTokens.ruleColor)
+            if (query.isNotBlank()) {
+                if (hits.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        Text(
+                            s.nothingFound,
+                            Modifier.padding(16.dp),
+                            color = MdTokens.muted,
+                        )
+                    }
+                } else {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                        items(hits, key = { it.docId }) { hit ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val r = root ?: return@clickable
+                                        onOpenUri(DocumentsContract.buildDocumentUriUsingTree(r, hit.docId))
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                            ) {
+                                Text(hit.name, style = MaterialTheme.typography.titleSmall, color = MdTokens.text)
+                                val (text, marks) = snippetMarks(hit.snippet)
+                                Text(
+                                    buildAnnotatedString {
+                                        append(text)
+                                        for (m in marks) {
+                                            addStyle(SpanStyle(fontWeight = FontWeight.Bold), m.first, m.last + 1)
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MdTokens.muted,
+                                    maxLines = 2,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                    if (favoriteEntries.isNotEmpty()) {
+                        item(key = "fav-header") {
+                            Text(
+                                text = s.favorites,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MdTokens.muted,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                        }
+                        items(favoriteEntries, key = { "fav:${it.first}" }) { (favUri, favName) ->
+                            val isOpenActive = tabKey(activeTab) == favUri
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .background(
+                                        if (isOpenActive) MdTokens.activeItemBackground else Color.Transparent,
+                                    )
+                                    .clickable { onOpenUri(Uri.parse(favUri)) },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .fillMaxHeight()
+                                        .background(
+                                            if (isOpenActive) MdTokens.activeItemBorder else Color.Transparent,
+                                        ),
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 13.dp, top = 4.dp, end = 8.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = favName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = if (isOpenActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = MdTokens.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                                    )
+                                    DrawerNodeActionButton(label = "★") {
+                                        onToggleFavorite(favUri)
+                                    }
+                                }
+                            }
+                        }
+                        item(key = "fav-divider") {
+                            HorizontalDivider(color = MdTokens.ruleColor)
+                        }
+                    }
+                    items(nodes, key = { it.docId }) { node ->
+                        val nodeUriStr = root?.let { r ->
+                            DocumentsContract.buildDocumentUriUsingTree(r, node.docId).toString()
+                        }
+                        val isOpenActive = !node.isDir && nodeUriStr != null && tabKey(activeTab) == nodeUriStr
+                        val isFav = !node.isDir && nodeUriStr != null && nodeUriStr in favorites
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .background(
+                                    if (isOpenActive) MdTokens.activeItemBackground else Color.Transparent,
+                                )
+                                .clickable(enabled = !node.isDir) {
+                                    val r = root ?: return@clickable
+                                    onOpenUri(DocumentsContract.buildDocumentUriUsingTree(r, node.docId))
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .background(
+                                        if (isOpenActive) MdTokens.activeItemBorder else Color.Transparent,
+                                    ),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(
+                                        start = (13 + 16 * node.depth).dp,
+                                        top = 4.dp,
+                                        end = 8.dp,
+                                        bottom = 4.dp,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (node.isDir) node.name + "/" else node.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isOpenActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (node.isDir) MdTokens.muted else MdTokens.text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                                )
+                                if (node.isDir) {
+                                    DrawerNodeActionButton(label = "+") {
+                                        onFileDialog(
+                                            FileDialogState.CreateNote(
+                                                parentDocId = node.docId,
+                                                parentLabel = node.name,
+                                            ),
+                                        )
+                                    }
+                                } else if (nodeUriStr != null) {
+                                    DrawerNodeActionButton(label = if (isFav) "★" else "☆") {
+                                        onToggleFavorite(nodeUriStr)
+                                    }
+                                }
+                                DrawerNodeActionButton(label = "✎") {
+                                    onFileDialog(FileDialogState.Rename(node))
+                                }
+                                DrawerNodeActionButton(label = "×") {
+                                    onFileDialog(FileDialogState.Delete(node))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            val outline = remember(activeTab.id, activeTab.editorState.doc) {
+                outlineOf(activeTab.editorState.doc)
+            }
+            if (outline.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Text(
+                        s.noHeadings,
+                        Modifier.padding(16.dp),
+                        color = MdTokens.muted,
+                    )
+                }
+            } else {
+                // "Highlight Current Header": bloco focado ou, sem foco, o primeiro visível.
+                val editor = activeTab.editorState
+                val focusedIndex = editor.focusedId?.let { fid -> editor.doc.blocks.indexOfFirst { it.id == fid } }
+                val cursorBlock = focusedIndex?.takeIf { it >= 0 }
+                    ?: listStateForActive?.firstVisibleItemIndex ?: 0
+                val current = currentOutlineEntry(outline, cursorBlock)
+                val collapsed = collapsedOutline[activeTab.id].orEmpty()
+                val visible = remember(outline, collapsed) { visibleOutlineEntries(outline, collapsed) }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                    items(visible, key = { "${outline[it].blockId.v}:${outline[it].blockIndex}" }) { i ->
+                        val entry = outline[i]
+                        val isCurrent = i == current
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .background(if (isCurrent) MdTokens.activeItemBackground else Color.Transparent),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .background(if (isCurrent) MdTokens.activeItemBorder else Color.Transparent),
+                            )
+                            Spacer(Modifier.width(((entry.level - 1) * 14).dp))
+                            if (outlineHasChildren(outline, i)) {
+                                OutlineToggle(expanded = i !in collapsed) {
+                                    val set = collapsedOutline[activeTab.id].orEmpty()
+                                    collapsedOutline[activeTab.id] = if (i in set) set - i else set + i
+                                }
+                            } else {
+                                Spacer(Modifier.width(28.dp))
+                            }
+                            Text(
+                                text = entry.title,
+                                style = if (entry.level <= 2) {
+                                    MaterialTheme.typography.titleSmall
+                                } else {
+                                    MaterialTheme.typography.bodyMedium
+                                },
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else null,
+                                color = MdTokens.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onScrollToBlock(entry.blockIndex) }
+                                    .padding(top = 10.dp, end = 16.dp, bottom = 10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val stats = remember(activeTab.id, activeTab.editorState.doc) {
+            docStatsOf(activeTab.editorState.doc)
+        }
+        HorizontalDivider(color = MdTokens.ruleColor)
+        Text(
+            text = s.wordCountSummary(stats.words, stats.chars, stats.readingTimeMinutes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MdTokens.muted,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenWordCount)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun TemplatesDialog(
+    templates: List<Pair<DocNode, String>>,
+    onDismiss: () -> Unit,
+    onCreateFromTemplate: (DocNode, String) -> Unit,
+) {
+    val s = LocalJotStrings.current
+    var noteTitle by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.templates) },
+        text = {
+            if (templates.isEmpty()) {
+                Text(s.noTemplates, color = MdTokens.muted)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = noteTitle,
+                        onValueChange = { noteTitle = it },
+                        placeholder = { Text("${s.untitled}.md") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        for ((node, relPath) in templates) {
+                            TextButton(
+                                onClick = { onCreateFromTemplate(node, noteTitle) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    relPath,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.close) }
+        },
+    )
 }
 
 @Composable
@@ -2179,6 +2808,22 @@ private fun PreferencesDialog(
                     },
                     onIncrease = {
                         onUpdatePrefs(prefsState.copy(fontSizeSp = (prefsState.fontSizeSp + 1f).coerceIn(12f, 24f)))
+                    },
+                )
+                val lineHeightRounded = (kotlin.math.round(prefsState.lineHeightMultiplier * 10f) / 10f)
+                    .coerceIn(1.2f, 2.2f)
+                StepperPrefRow(
+                    label = s.lineHeight,
+                    valueText = String.format(java.util.Locale.US, "%.1fx", lineHeightRounded),
+                    canDecrease = lineHeightRounded > 1.21f,
+                    canIncrease = lineHeightRounded < 2.19f,
+                    onDecrease = {
+                        val next = ((kotlin.math.round(lineHeightRounded * 10f) - 1) / 10f).coerceIn(1.2f, 2.2f)
+                        onUpdatePrefs(prefsState.copy(lineHeightMultiplier = next))
+                    },
+                    onIncrease = {
+                        val next = ((kotlin.math.round(lineHeightRounded * 10f) + 1) / 10f).coerceIn(1.2f, 2.2f)
+                        onUpdatePrefs(prefsState.copy(lineHeightMultiplier = next))
                     },
                 )
                 StepperPrefRow(

@@ -250,7 +250,7 @@ object MdTokens {
         themePreset = p.themePreset
         bodyFont = p.bodyFont
         base = p.fontSizeSp.sp
-        bodyLineHeight = (p.fontSizeSp * 1.6f).sp
+        bodyLineHeight = (p.fontSizeSp * p.lineHeightMultiplier).sp
         maxColumnWidth = p.maxColumnWidthDp.dp
         sourceMaxColumnWidth = (p.maxColumnWidthDp - 60).coerceAtLeast(560).dp
     }

@@ -231,6 +231,26 @@ Concluído em `v0.8.0` (`versionCode 15`):
   (`editor/ReadModeIcon.kt`) para o modo leitura. Desktop: `Ctrl+Shift+N` abre nova janela no
   mesmo processo (todas gravam a mesma sessão: a última a salvar vence).
 
+No `main`, ainda sem versão (2026-12-25):
+
+- **core-md:** `NoteTemplates.kt` (Nota Diária `YYYY-MM-DD.md` + `expandTemplate` literal),
+  `ReadingMemory.kt` (`ScrollPositionStore` LRU Base64 com fingerprint FNV-1a + `readingProgress`),
+  `FavoritesStore.kt` e `emojiSuggestions` em `Emoji.kt`.
+- **editor:** autocomplete por gatilho (`ops/TriggerAutocomplete.kt` + `AutocompletePopup.kt`
+  para `/`, `[[`, `#` e `:emoji:` com guarda contra eco stale do IME), `lineHeightMultiplier`
+  (`1.2..2.2` em `EditorPrefs`/`MdTokens`), botão `Copiar` em 1 toque em blocos de código, card
+  limpo de YAML front matter, lightbox de imagem (com foco para `Esc` e proteção contra clique
+  borbulhado) e barra fina de progresso de leitura no topo.
+- **app (Android):** painel lateral fixo em tablet landscape (`>= 840.dp`), leitura em tela cheia
+  imersiva (`WindowInsetsControllerCompat` + `BackHandler`), memória de rolagem, favoritos (`★`),
+  entrelinha nas Preferências, Nota Diária e `Templates/` via SAF e widget Android na tela inicial
+  (`widget/JotNoteWidgetProvider.kt` + `WidgetRender.kt` com checkboxes clicáveis e validação do
+  URI fixado contra `resolveWidgetUri`).
+- **desktop (Windows):** favoritos (`★`), memória de rolagem compartilhada entre janelas,
+  entrelinha nas Preferências, Nota Diária + `Templates/` (rejeitando symlinks fora da pasta),
+  busca global incluindo buffers não salvos (`searchDesktopWorkspace`) e exportação opcional via
+  Pandoc (`PandocBridge.kt` sem shell, timeout e saída limitada a 1 MiB).
+
 Validado no tablet (`TB361FU`, Android 16 via `adb`) e no Desktop Windows (ABNT/ABNT2):
 
 - **Tablet:** emoji `:rocket:`/`:smile:`/`:heart:`, menu `⋮` preserva foco (`Copiar como Markdown`
@@ -314,14 +334,14 @@ Pendente:
 - Comportamento novo "como o Typora" deve ser observado ou inspecionado via
   `rea` ou `craft-anything` (`--deep`) no Typora antes e registrado no
   `DESIGN.md`.
-- **Execução em paralelo com múltiplos subagentes:** tarefas ou features
-  independentes devem ser sempre paralelizadas usando múltiplos subagentes
-  (`invoke_subagent`) com conjuntos disjuntos de arquivos, consolidando o
-  build/testes na thread principal. Antes de lançar, fixar as assinaturas
-  (contratos) entre as partes; cada subagente que roda Gradle trabalha em
-  worktree isolada e commita no próprio branch; a thread principal faz a
-  fiação (ex.: `EditorState`/`BlockEditor`) enquanto eles trabalham e depois
-  mescla, roda `test` + `assembleDebug` e commita.
+- **Execução em paralelo com múltiplos subagentes econômicos e auditoria obrigatória:**
+  tarefas ou features independentes devem ser sempre paralelizadas usando múltiplos
+  subagentes econômicos (`invoke_subagent` com `Model: "flash"`) com conjuntos
+  disjuntos de arquivos e contratos/assinaturas fixados antes do lançamento; nenhum
+  subagente roda Gradle concorrente (a thread principal consolida fiação, build e
+  testes). Ao final, **auditar obrigatoriamente antes do merge/commit** (diff completo,
+  `RoundtripTest`, segurança/SAF/path-traversal/shell-safety, armadilhas deste arquivo
+  e `test` + `assembleDebug` + `assembleRelease -PandroidOnly=true`).
 - **Releases automáticas (GitHub Actions) & Pride Versioning:** versionamento
   segue o [**Pride Versioning**](https://pridever.org/) (`PROUD.DEFAULT.SHAME`).
   Tags `v*` disparam `.github/workflows/release.yml` (`.apk` Android,

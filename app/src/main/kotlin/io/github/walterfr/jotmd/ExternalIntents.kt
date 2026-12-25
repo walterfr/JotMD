@@ -5,6 +5,9 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import androidx.core.content.IntentCompat
+import io.github.walterfr.jotmd.core.ScrollPositionStore
+import io.github.walterfr.jotmd.core.parseFavorites
+import io.github.walterfr.jotmd.core.serializeFavorites
 import io.github.walterfr.jotmd.editor.AppLanguage
 import io.github.walterfr.jotmd.editor.BodyFont
 import io.github.walterfr.jotmd.editor.EditorPrefs
@@ -23,8 +26,11 @@ private const val PREF_INDENT_SIZE = "indent_size"
 private const val PREF_LANGUAGE = "language"
 private const val PREF_RESTORE_SESSION = "restore_session"
 private const val PREF_BODY_FONT = "body_font"
+private const val PREF_LINE_HEIGHT_MULTIPLIER = "line_height_multiplier"
 private const val PREF_OPEN_TABS = "open_tab_uris"
 private const val PREF_ACTIVE_TAB_KEY = "active_tab_key"
+private const val PREF_FAVORITES = "favorites"
+private const val PREF_SCROLL_POSITIONS = "scroll_positions"
 
 private val MARKDOWN_EXTENSIONS = setOf("md", "markdown", "mmd", "mkd", "mdown", "txt")
 private val IMPORTABLE_EXTENSIONS = setOf("html", "htm", "xhtml", "docx", "epub")
@@ -152,6 +158,9 @@ fun loadAndroidPrefs(prefs: SharedPreferences): EditorPrefs {
     val languageId = runCatching { prefs.getString(PREF_LANGUAGE, null) }.getOrNull()
     val restoreSession = runCatching { prefs.getBoolean(PREF_RESTORE_SESSION, defaults.restoreSession) }
         .getOrDefault(defaults.restoreSession)
+    val lineHeightMultiplier = runCatching {
+        prefs.getFloat(PREF_LINE_HEIGHT_MULTIPLIER, defaults.lineHeightMultiplier)
+    }.getOrDefault(defaults.lineHeightMultiplier)
 
     return EditorPrefs(
         themePreset = themePreset,
@@ -162,6 +171,7 @@ fun loadAndroidPrefs(prefs: SharedPreferences): EditorPrefs {
         language = AppLanguage.fromId(languageId),
         restoreSession = restoreSession,
         bodyFont = BodyFont.fromId(runCatching { prefs.getString(PREF_BODY_FONT, null) }.getOrNull()),
+        lineHeightMultiplier = lineHeightMultiplier,
     ).normalized()
 }
 
@@ -178,7 +188,22 @@ fun saveAndroidPrefs(prefs: SharedPreferences, value: EditorPrefs) {
         .putString(PREF_LANGUAGE, normalized.language.id)
         .putBoolean(PREF_RESTORE_SESSION, normalized.restoreSession)
         .putString(PREF_BODY_FONT, normalized.bodyFont.id)
+        .putFloat(PREF_LINE_HEIGHT_MULTIPLIER, normalized.lineHeightMultiplier)
         .apply()
+}
+
+fun loadFavorites(prefs: SharedPreferences): Set<String> =
+    parseFavorites(runCatching { prefs.getString(PREF_FAVORITES, null) }.getOrNull())
+
+fun saveFavorites(prefs: SharedPreferences, favorites: Set<String>) {
+    prefs.edit().putString(PREF_FAVORITES, serializeFavorites(favorites)).apply()
+}
+
+fun loadScrollPositions(prefs: SharedPreferences): ScrollPositionStore =
+    ScrollPositionStore.parse(runCatching { prefs.getString(PREF_SCROLL_POSITIONS, null) }.getOrNull())
+
+fun saveScrollPositions(prefs: SharedPreferences, store: ScrollPositionStore) {
+    prefs.edit().putString(PREF_SCROLL_POSITIONS, store.serialize()).apply()
 }
 
 data class AndroidSessionTabs(

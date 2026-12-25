@@ -66,6 +66,8 @@ fun BlockEditor(
     modifier: Modifier = Modifier,
     outline: List<OutlineEntry> = emptyList(),
     refs: DocRefs = DocRefs.EMPTY,
+    onCopyCode: ((String) -> Unit)? = null,
+    onOpenImageLightbox: ((ImageRef) -> Unit)? = null,
 ) {
     val itemModifier = if (state.isFocusMode && state.focusedId != null && state.focusedId != block.id) {
         modifier.alpha(0.38f)
@@ -141,6 +143,9 @@ fun BlockEditor(
                 } else {
                     null
                 },
+                onCopyCode = onCopyCode,
+                onOpenImageLightbox = onOpenImageLightbox,
+                isReadMode = state.isReadMode,
             )
         }
     }

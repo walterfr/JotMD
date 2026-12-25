@@ -19,7 +19,10 @@ import io.github.walterfr.jotmd.core.serialize
 import io.github.walterfr.jotmd.editor.ops.SmartBackspace
 import io.github.walterfr.jotmd.editor.ops.SmartDelete
 import io.github.walterfr.jotmd.editor.ops.SmartEnter
+import io.github.walterfr.jotmd.editor.ops.ActiveTrigger
+import io.github.walterfr.jotmd.editor.ops.AutocompleteItem
 import io.github.walterfr.jotmd.editor.ops.HeadingChange
+import io.github.walterfr.jotmd.editor.ops.applyAutocomplete as computeAutocomplete
 import io.github.walterfr.jotmd.editor.ops.changeHeadingLevel as headingLevelStep
 import io.github.walterfr.jotmd.editor.ops.clearInlineFormat
 import io.github.walterfr.jotmd.editor.ops.insertFencedBlock
@@ -394,6 +397,19 @@ class EditorState(initialText: String = "") {
             }
             ActiveLineEdit(localEditOffset = indentLen, removeLen = removeLen, insert = insert)
         }
+    }
+
+    /** Aplica uma sugestão de autocomplete (`[[`, `#`, `:`, `/`) no bloco focado com suporte a undo. */
+    fun applyAutocomplete(trigger: ActiveTrigger, item: AutocompleteItem): Boolean {
+        if (readOnly) return false
+        val id = focusedId ?: return false
+        val index = doc.blocks.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        val prevText = editValue.text
+        val (newText, newCursor) = computeAutocomplete(prevText, editValue.selection.max, trigger, item)
+        replaceFocusedSource(index, doc.blocks[index], newText, newCursor)
+        markStaleEchoIfRewritten(prevText)
+        return true
     }
 
     /** `Ctrl+=` / `Ctrl+-` do Typora (ver [headingLevelStep]). Só parágrafo e título. */

@@ -22,23 +22,28 @@ class EditorPreferencesAndI18nTest {
             fontSizeSp = 6f,
             maxColumnWidthDp = 300,
             indentSize = 1,
+            lineHeightMultiplier = 0.5f,
         ).normalized()
         assertEquals(12f, low.fontSizeSp)
         assertEquals(600, low.maxColumnWidthDp)
         assertEquals(2, low.indentSize)
+        assertEquals(1.2f, low.lineHeightMultiplier)
 
         val high = EditorPrefs(
             fontSizeSp = 40f,
             maxColumnWidthDp = 2000,
             indentSize = 6,
+            lineHeightMultiplier = 4.0f,
         ).normalized()
         assertEquals(24f, high.fontSizeSp)
         assertEquals(1200, high.maxColumnWidthDp)
         assertEquals(4, high.indentSize)
+        assertEquals(2.2f, high.lineHeightMultiplier)
 
-        val nan = EditorPrefs(fontSizeSp = Float.NaN, indentSize = 3).normalized()
+        val nan = EditorPrefs(fontSizeSp = Float.NaN, indentSize = 3, lineHeightMultiplier = Float.NaN).normalized()
         assertEquals(16f, nan.fontSizeSp)
         assertEquals(2, nan.indentSize)
+        assertEquals(1.6f, nan.lineHeightMultiplier)
     }
 
     @Test

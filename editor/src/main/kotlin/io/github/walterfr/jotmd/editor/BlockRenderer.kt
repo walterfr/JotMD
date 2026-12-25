@@ -39,6 +39,7 @@ import io.github.walterfr.jotmd.core.BlockType
 import io.github.walterfr.jotmd.core.DocRefs
 import io.github.walterfr.jotmd.core.OutlineEntry
 import io.github.walterfr.jotmd.core.extractMathBlock
+import io.github.walterfr.jotmd.core.frontMatterOf
 import io.github.walterfr.jotmd.core.isFootnoteDefinitionBlock
 import io.github.walterfr.jotmd.core.isTocMarker
 import io.github.walterfr.jotmd.core.parseFootnoteDefinition
@@ -71,6 +72,9 @@ fun BlockRenderer(
     activeSearchRange: IntRange? = null,
     onTableMoveRow: ((Int) -> Unit)? = null,
     onTableMoveColumn: ((Int) -> Unit)? = null,
+    onCopyCode: ((String) -> Unit)? = null,
+    onOpenImageLightbox: ((ImageRef) -> Unit)? = null,
+    isReadMode: Boolean = false,
 ) {
     when (block.type) {
         BlockType.HEADING -> HeadingBlock(
@@ -129,6 +133,7 @@ fun BlockRenderer(
             searchWholeWord = searchWholeWord,
             searchRegex = searchRegex,
             activeSearchRange = activeSearchRange,
+            onCopyCode = onCopyCode,
         )
         BlockType.CODE_INDENTED -> CodeBlock(
             source = block.source,
@@ -139,6 +144,7 @@ fun BlockRenderer(
             searchWholeWord = searchWholeWord,
             searchRegex = searchRegex,
             activeSearchRange = activeSearchRange,
+            onCopyCode = onCopyCode,
         )
         BlockType.HORIZONTAL_RULE -> RuleBlock(modifier)
         BlockType.FRONT_MATTER -> MetaBlock(
@@ -200,7 +206,36 @@ fun BlockRenderer(
                 } else {
                     val image = remember(block.source) { soleImage(block.source) }
                     if (image != null) {
-                        ImagePreview(image, modifier)
+                        val currentLightbox = rememberUpdatedState(onOpenImageLightbox)
+                        val currentImage = rememberUpdatedState(image)
+                        val previewMod = if (onOpenImageLightbox != null && isReadMode) {
+                            modifier.pointerInput(Unit) {
+                                detectTapGestures(onTap = { currentLightbox.value?.invoke(currentImage.value) })
+                            }
+                        } else {
+                            modifier
+                        }
+                        Box(previewMod) {
+                            ImagePreview(image, Modifier.fillMaxWidth())
+                            if (onOpenImageLightbox != null) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(18.dp)
+                                        .background(MdTokens.metaBackground.copy(alpha = 0.88f), RoundedCornerShape(4.dp))
+                                        .border(1.dp, MdTokens.codeBorder, RoundedCornerShape(4.dp))
+                                        .pointerInput(Unit) {
+                                            detectTapGestures(onTap = { currentLightbox.value?.invoke(currentImage.value) })
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    BasicText(
+                                        AnnotatedString("⤢"),
+                                        style = bodyStyle.copy(fontSize = MdTokens.base * 0.8f, color = MdTokens.muted),
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         ParagraphBlock(
                             source = block.source,
@@ -760,6 +795,7 @@ private fun CodeBlock(
     searchWholeWord: Boolean = false,
     searchRegex: Boolean = false,
     activeSearchRange: IntRange? = null,
+    onCopyCode: ((String) -> Unit)? = null,
 ) {
     val fence = remember(source, fenced) {
         if (fenced) fenceOf(source) else Fence(null, dedentIndentedCode(source))
@@ -814,6 +850,9 @@ private fun CodeBlock(
             )
         }
     }
+    val copyLabel = LocalJotStrings.current.copyCode
+    val currentCopy = rememberUpdatedState(onCopyCode)
+    val currentCode = rememberUpdatedState(fence.code)
     val shape = RoundedCornerShape(MdTokens.cornerRadius)
     Box(
         modifier
@@ -822,12 +861,35 @@ private fun CodeBlock(
             .border(1.dp, MdTokens.codeBorder, shape)
             .padding(MdTokens.codePadding),
     ) {
-        Column {
-            if (!fence.language.isNullOrBlank()) {
-                BasicText(
-                    fence.language,
-                    style = bodyStyle.copy(color = MdTokens.muted, fontSize = MdTokens.base * 0.8f),
-                )
+        Column(Modifier.fillMaxWidth()) {
+            if (!fence.language.isNullOrBlank() || onCopyCode != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        fence.language.orEmpty(),
+                        style = bodyStyle.copy(color = MdTokens.muted, fontSize = MdTokens.base * 0.8f),
+                    )
+                    if (onCopyCode != null) {
+                        // pointerInput(Unit) preserva foco do editor (Armadilha 5).
+                        Box(
+                            modifier = Modifier
+                                .background(MdTokens.metaBackground, RoundedCornerShape(4.dp))
+                                .border(1.dp, MdTokens.codeBorder, RoundedCornerShape(4.dp))
+                                .pointerInput(Unit) {
+                                    detectTapGestures(onTap = { currentCopy.value?.invoke(currentCode.value) })
+                                }
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            BasicText(
+                                AnnotatedString(copyLabel),
+                                style = bodyStyle.copy(color = MdTokens.muted, fontSize = MdTokens.base * 0.75f),
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
             }
             BasicText(
@@ -1028,6 +1090,65 @@ private fun MetaBlock(
     searchRegex: Boolean = false,
     activeSearchRange: IntRange? = null,
 ) {
+    val fm = remember(source) { frontMatterOf(source) }
+    val shape = RoundedCornerShape(MdTokens.cornerRadius)
+    if (searchQuery.isEmpty() && fm != null && fm.fields.isNotEmpty()) {
+        Column(
+            modifier
+                .fillMaxWidth()
+                .background(MdTokens.metaBackground, shape)
+                .border(1.dp, MdTokens.codeBorder, shape)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for ((k, v) in fm.fields) {
+                if (k.equals("tags", ignoreCase = true) || k.equals("tag", ignoreCase = true)) continue
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BasicText(
+                        AnnotatedString(k),
+                        modifier = Modifier.widthIn(min = 72.dp),
+                        style = bodyStyle.copy(
+                            color = MdTokens.muted,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = MdTokens.base * 0.82f,
+                        ),
+                    )
+                    BasicText(
+                        AnnotatedString(v),
+                        modifier = Modifier.weight(1f),
+                        style = bodyStyle.copy(
+                            color = MdTokens.text,
+                            fontSize = MdTokens.base * 0.85f,
+                        ),
+                    )
+                }
+            }
+            if (fm.tags.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (tag in fm.tags) {
+                        Box(
+                            Modifier
+                                .background(MdTokens.activeItemBackground, RoundedCornerShape(4.dp))
+                                .border(1.dp, MdTokens.codeBorder, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            BasicText(
+                                AnnotatedString("#$tag"),
+                                style = bodyStyle.copy(
+                                    color = MdTokens.link,
+                                    fontSize = MdTokens.base * 0.8f,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     val rawYaml = remember(source) { source.lines().drop(1).dropLast(1).joinToString("\n") }
     val yaml = rememberHighlightedPlainText(
         rawSource = source,
@@ -1042,7 +1163,7 @@ private fun MetaBlock(
         yaml,
         modifier
             .fillMaxWidth()
-            .background(MdTokens.metaBackground, RoundedCornerShape(MdTokens.cornerRadius))
+            .background(MdTokens.metaBackground, shape)
             .padding(16.dp),
         style = bodyStyle.copy(
             color = MdTokens.muted,
