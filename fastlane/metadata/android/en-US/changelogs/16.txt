@@ -1,0 +1,4 @@
+- Permanent sidebar on landscape tablets, immersive full-screen Read Mode, reading progress bar, and scroll position memory.
+- Trigger autocomplete (/, [[, #, :emoji:), one-tap Copy on code blocks, clean YAML front matter card, and image lightbox.
+- Starred favorites, adjustable line height in Preferences, Daily Note, and Templates/ folder.
+- Android home-screen widget with tappable checkboxes, global search across unsaved buffers, and optional Pandoc export on Desktop.

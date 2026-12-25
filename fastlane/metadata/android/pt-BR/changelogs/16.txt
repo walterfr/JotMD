@@ -1,0 +1,4 @@
+- Painel lateral fixo em tablet horizontal, tela cheia imersiva no modo leitura, barra de progresso e memória de rolagem.
+- Autocomplete por gatilho (/, [[, # e :emoji:), botão Copiar em blocos de código, card limpo de YAML e lightbox para imagens.
+- Notas favoritas (★), ajuste de entrelinha nas Preferências, Nota Diária e pasta Templates/.
+- Widget Android na tela inicial com checkboxes clicáveis, busca em abas não salvas e exportação opcional via Pandoc no Desktop.

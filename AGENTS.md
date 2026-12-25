@@ -231,7 +231,7 @@ Concluído em `v0.8.0` (`versionCode 15`):
   (`editor/ReadModeIcon.kt`) para o modo leitura. Desktop: `Ctrl+Shift+N` abre nova janela no
   mesmo processo (todas gravam a mesma sessão: a última a salvar vence).
 
-No `main`, ainda sem versão (2026-12-25):
+Concluído em `v0.9.0` (`versionCode 16`):
 
 - **core-md:** `NoteTemplates.kt` (Nota Diária `YYYY-MM-DD.md` + `expandTemplate` literal),
   `ReadingMemory.kt` (`ScrollPositionStore` LRU Base64 com fingerprint FNV-1a + `readingProgress`),
