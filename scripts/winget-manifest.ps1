@@ -63,7 +63,7 @@ PackageName: JotMD
 PackageUrl: https://github.com/walterfr/JotMD
 License: MIT
 LicenseUrl: https://github.com/walterfr/JotMD/blob/main/LICENSE
-ShortDescription: Typora-like Markdown editor for Windows and Android.
+ShortDescription: A simple Markdown way.
 Description: |-
   JotMD is a native Markdown editor with a Typora-like experience: what you type is
   rendered in place, block by block, with no preview pane. Headings, lists, tasks,

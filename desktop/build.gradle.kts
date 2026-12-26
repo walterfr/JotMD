@@ -30,7 +30,7 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "JotMD"
             packageVersion = desktopPackageVersion
-            description = "Editor de Markdown no estilo Typora"
+            description = "A simple Markdown way."
             // ponytail: vendor fica no padrão do jpackage porque o UpgradeCode do MSI é
             // derivado de vendor + nome; trocar quebraria a atualização das versões já
             // instaladas (winget/MSI). Para definir vendor, fixar antes `upgradeUuid` com o
