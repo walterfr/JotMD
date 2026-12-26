@@ -156,9 +156,9 @@ class EditorPreferencesAndI18nTest {
     @Test
     fun `MdTokens applyPreferences resolve bodyFont e bodyFontFamily`() {
         val expected = mapOf(
-            BodyFont.THEME to FontFamily.Default,
-            BodyFont.SANS to FontFamily.SansSerif,
-            BodyFont.SERIF to FontFamily.Serif,
+            BodyFont.THEME to MdTokens.themeSansFontFamily,
+            BodyFont.SANS to MdTokens.themeSansFontFamily,
+            BodyFont.SERIF to MdTokens.themeSerifFontFamily,
             BodyFont.MONO to FontFamily.Monospace,
         )
         try {

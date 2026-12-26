@@ -233,15 +233,23 @@ object MdTokens {
     /** Fonte do texto escolhida nas Preferências (ver [BodyFont]). */
     var bodyFont by mutableStateOf(BodyFont.THEME)
 
+    /** Fontes padrão dos temas sem-serifa e serifados (desktop pode sobrescrever com fontes bundled). */
+    var themeSansFontFamily: FontFamily by mutableStateOf(FontFamily.SansSerif)
+    var themeSerifFontFamily: FontFamily by mutableStateOf(FontFamily.Serif)
+
     /**
-     * Família resolvida de [bodyFont] para o texto renderizado. Nenhum preset define
-     * família própria, então [BodyFont.THEME] cai na padrão do sistema.
+     * Família resolvida de [bodyFont] para o texto renderizado.
+     * [MdThemePreset.NEWSPRINT] e [MdThemePreset.PIXYLL] usam [themeSerifFontFamily];
+     * [MdThemePreset.GITHUB], [MdThemePreset.WHITEY] e [MdThemePreset.NIGHT] usam [themeSansFontFamily].
      */
     val bodyFontFamily: FontFamily
         get() = when (bodyFont) {
-            BodyFont.THEME -> FontFamily.Default
-            BodyFont.SANS -> FontFamily.SansSerif
-            BodyFont.SERIF -> FontFamily.Serif
+            BodyFont.THEME -> when (themePreset) {
+                MdThemePreset.NEWSPRINT, MdThemePreset.PIXYLL -> themeSerifFontFamily
+                MdThemePreset.GITHUB, MdThemePreset.WHITEY, MdThemePreset.NIGHT -> themeSansFontFamily
+            }
+            BodyFont.SANS -> themeSansFontFamily
+            BodyFont.SERIF -> themeSerifFontFamily
             BodyFont.MONO -> FontFamily.Monospace
         }
 

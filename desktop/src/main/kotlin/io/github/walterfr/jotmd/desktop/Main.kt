@@ -30,8 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -76,11 +74,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
@@ -159,8 +160,6 @@ import org.jetbrains.skia.Image as SkiaImage
 
 private const val AUTOSAVE_DELAY_MS = 1000L
 
-private enum class SidebarTab { FILES, OUTLINE }
-
 private sealed interface TreeDialogState {
     data class NewNote(val parentDir: Path) : TreeDialogState
     data class NewFolder(val parentDir: Path) : TreeDialogState
@@ -184,6 +183,10 @@ private fun isImportableDocArg(path: Path): Boolean {
  * última janela encerra o app.
  */
 fun main(args: Array<String>) = application {
+    remember {
+        installDesktopThemeFonts()
+        true
+    }
     val configStore = remember { DesktopConfigStore() }
     val initialSession = remember { configStore.load() }
     var prefsState by remember { mutableStateOf(initialSession.prefs) }
@@ -297,6 +300,17 @@ private fun JotWindow(
     val scope = rememberCoroutineScope()
     var shortcutAction by remember { mutableStateOf<(DesktopShortcut) -> Boolean>({ false }) }
     val windowState = rememberWindowState(width = 1120.dp, height = 760.dp)
+    var sidebarOpen by remember { mutableStateOf(false) }
+    var sidebarTab by remember { mutableStateOf(SidebarTab.FILES) }
+    var pandocInfo by remember { mutableStateOf<PandocInfo?>(null) }
+    var systemDark by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        pandocInfo = withContext(Dispatchers.IO) { detectPandoc() }
+    }
+    LaunchedEffect(Unit) {
+        systemDark = withContext(Dispatchers.IO) { detectSystemDarkMode() }
+    }
 
     val strings = remember(prefsState.language) { stringsFor(prefsState.language) }
     val isDark = prefsState.themePreset.isDark
@@ -361,6 +375,35 @@ private fun JotWindow(
         withContext(Dispatchers.IO) { configStore.save(snapshot) }
     }
 
+    val isFullscreen = windowState.placement == WindowPlacement.Fullscreen
+    val toggleFullscreen: () -> Unit = {
+        windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) {
+            WindowPlacement.Floating
+        } else {
+            WindowPlacement.Fullscreen
+        }
+    }
+    val activeFavKey = active?.file?.toAbsolutePath()?.normalize()?.toString()
+    val activeLineEnding = remember(active?.id, active?.editorState?.doc) {
+        active?.let { detectLineEnding(it.editorState.text()) } ?: LineEnding.LF
+    }
+    val menuState = DesktopMenuState(
+        hasActiveTab = active != null,
+        hasActiveFile = activeFavKey != null,
+        isActiveFavorite = activeFavKey != null && activeFavKey in favorites,
+        hasRootDir = rootDir != null,
+        sidebarOpen = sidebarOpen,
+        recentFiles = recentFiles,
+        pandocInfo = pandocInfo,
+        lineEnding = activeLineEnding,
+        isSourceMode = active?.editorState?.isSourceMode == true,
+        isFocusMode = active?.editorState?.isFocusMode == true,
+        isTypewriterMode = active?.editorState?.isTypewriterMode == true,
+        isReadMode = active?.editorState?.isReadMode == true,
+        isFullscreen = isFullscreen,
+        themePreset = prefsState.themePreset,
+    )
+
     Window(
         onCloseRequest = {
             saveTabScrollPosition(tabManager.activeTab)
@@ -386,11 +429,7 @@ private fun JotWindow(
             when (shortcut) {
                 null -> false
                 DesktopShortcut.FULLSCREEN -> {
-                    windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) {
-                        WindowPlacement.Floating
-                    } else {
-                        WindowPlacement.Fullscreen
-                    }
+                    toggleFullscreen()
                     true
                 }
                 DesktopShortcut.NEW_WINDOW -> {
@@ -416,12 +455,16 @@ private fun JotWindow(
                     },
                     rootDir = rootDir,
                     onRootDirChange = { rootDir = it },
+                    sidebarOpen = sidebarOpen,
+                    onSidebarOpenChange = { sidebarOpen = it },
+                    sidebarTab = sidebarTab,
+                    onSidebarTabChange = { sidebarTab = it },
+                    menuState = menuState,
+                    systemDark = systemDark,
+                    pandocInfo = pandocInfo,
+                    onToggleFullscreen = toggleFullscreen,
                     onPersistDraft = ::persistTabDraft,
                     onPersistSession = ::persistSessionSnapshot,
-                    onCycleTheme = {
-                        val next = MdTokens.cycleThemePreset()
-                        onPrefsStateChange(prefsState.copy(themePreset = next))
-                    },
                     onRegisterShortcut = { shortcutAction = it },
                     onLaunch = { block -> scope.launch { block() } },
                     recentFiles = recentFiles,
@@ -512,9 +555,16 @@ private fun DesktopShell(
     onPrefsChange: (EditorPrefs) -> Unit,
     rootDir: Path?,
     onRootDirChange: (Path?) -> Unit,
+    sidebarOpen: Boolean,
+    onSidebarOpenChange: (Boolean) -> Unit,
+    sidebarTab: SidebarTab,
+    onSidebarTabChange: (SidebarTab) -> Unit,
+    menuState: DesktopMenuState,
+    systemDark: Boolean,
+    pandocInfo: PandocInfo?,
+    onToggleFullscreen: () -> Unit,
     onPersistDraft: (DesktopTab) -> Unit,
     onPersistSession: () -> Unit,
-    onCycleTheme: () -> Unit,
     onRegisterShortcut: ((DesktopShortcut) -> Boolean) -> Unit,
     onLaunch: (suspend () -> Unit) -> Unit,
     recentFiles: List<Path>,
@@ -530,11 +580,8 @@ private fun DesktopShell(
     onNewWindow: () -> Unit,
 ) {
     val s = LocalJotStrings.current
-    val themePreset = prefs.themePreset
-    val isDark = themePreset.isDark
+    val isDark = prefs.themePreset.isDark
     var entries by remember { mutableStateOf<List<DesktopDocEntry>>(emptyList()) }
-    var sidebarOpen by remember { mutableStateOf(true) }
-    var sidebarTab by remember { mutableStateOf(SidebarTab.FILES) }
     var query by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<DesktopSearchHit>>(emptyList()) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -559,22 +606,17 @@ private fun DesktopShell(
     var dialogBusy by remember { mutableStateOf(false) }
     var findFocusNonce by remember { mutableStateOf(0) }
     var findFocusReplace by remember { mutableStateOf(false) }
-    var pandocInfo by remember { mutableStateOf<PandocInfo?>(null) }
     var favoritePaths by remember { mutableStateOf<List<Path>>(emptyList()) }
     val restoredScrollTabs = remember { mutableSetOf<Long>() }
     // Títulos recolhidos no "Índices", por aba (índices em outlineOf).
     val collapsedOutline = remember { mutableStateMapOf<Long, Set<Int>>() }
     val closedFiles = remember { ArrayDeque<Path>() }
-    // Capturados ao abrir o menu ⋮: o popup tira o foco do bloco antes do clique no item.
     var menuCopySource by remember { mutableStateOf("") }
     var menuAnchorBlock by remember { mutableStateOf<BlockId?>(null) }
+    var menuAnchorSelection by remember { mutableStateOf<TextRange?>(null) }
 
     val activeTab = tabManager.activeTab
     var lastActiveTab by remember { mutableStateOf<DesktopTab?>(null) }
-
-    LaunchedEffect(Unit) {
-        pandocInfo = withContext(Dispatchers.IO) { detectPandoc() }
-    }
 
     LaunchedEffect(favorites, refreshNonce) {
         favoritePaths = withContext(Dispatchers.IO) {
@@ -711,13 +753,40 @@ private fun DesktopShell(
         onLaunch { listStates[tab.id]?.animateScrollToItem(match.blockIndex) }
     }
 
+    fun prepareMenu() {
+        val editor = tabManager.activeTab?.editorState
+        menuCopySource = editor?.let { it.markdownForCopy().ifEmpty { it.text() } }.orEmpty()
+        menuAnchorBlock = editor?.focusedId
+        menuAnchorSelection = editor?.takeIf { it.focusedId != null }?.editValue?.selection
+    }
+
     fun applyToEditor(tab: DesktopTab, action: (EditorState) -> Boolean): Boolean {
-        if (action(tab.editorState)) return true
-        if (tab.editorState.focusedId == null && tab.editorState.doc.blocks.isNotEmpty()) {
-            tab.editorState.focus(tab.editorState.doc.blocks.last())
-            return action(tab.editorState)
+        val editor = tab.editorState
+        if (editor.focusedId == null) {
+            val anchor = menuAnchorBlock?.let { id -> editor.doc.blocks.firstOrNull { it.id == id } }
+            if (anchor != null) {
+                editor.focus(anchor)
+                menuAnchorSelection?.let { sel ->
+                    val max = editor.editValue.text.length
+                    editor.edit(
+                        editor.editValue.copy(
+                            selection = TextRange(sel.start.coerceIn(0, max), sel.end.coerceIn(0, max)),
+                        ),
+                        anchor.id,
+                    )
+                }
+            }
+        }
+        if (action(editor)) return true
+        if (editor.focusedId == null && editor.doc.blocks.isNotEmpty()) {
+            editor.focus(editor.doc.blocks.last())
+            return action(editor)
         }
         return false
+    }
+
+    fun runEditorMenuAction(action: (EditorState) -> Boolean) {
+        tabManager.activeTab?.let { applyToEditor(it, action) }
     }
 
     fun triggerInsertTable() {
@@ -772,15 +841,12 @@ private fun DesktopShell(
         }
     }
 
-    // Chamado ao tocar ⋮ (sem tirar o foco do bloco): guarda seleção/bloco para os itens do menu.
-    fun prepareOverflowMenu() {
-        val editor = tabManager.activeTab?.editorState
-        menuCopySource = editor?.let { it.markdownForCopy().ifEmpty { it.text() } }.orEmpty()
-        menuAnchorBlock = editor?.focusedId
-    }
-
     fun copyAs(format: CopyFormat) {
-        val md = menuCopySource
+        if (tabManager.activeTab == null) return
+        val md = menuCopySource.ifEmpty {
+            tabManager.activeTab?.editorState?.let { it.markdownForCopy().ifEmpty { it.text() } }.orEmpty()
+        }
+        menuCopySource = ""
         val ok = when (format) {
             CopyFormat.MARKDOWN -> copyToClipboard(md)
             CopyFormat.HTML -> markdownToHtmlFragment(md).let { copyToClipboard(it, html = it) }
@@ -791,17 +857,95 @@ private fun DesktopShell(
 
     fun insertParagraph(before: Boolean) {
         val tab = tabManager.activeTab ?: return
-        val editor = tab.editorState
-        editor.doc.blocks.firstOrNull { it.id == menuAnchorBlock }?.let(editor::focus)
         if (applyToEditor(tab) { it.insertParagraph(before) }) showNotice(null)
     }
 
     // Converte o arquivo inteiro para o outro final de linha; ponytail: recarrega o texto e zera o undo.
-    fun toggleLineEnding() {
+    fun convertActiveLineEnding(target: LineEnding) {
         val editor = tabManager.activeTab?.editorState ?: return
         val text = editor.text()
-        val target = if (detectLineEnding(text) == LineEnding.CRLF) LineEnding.LF else LineEnding.CRLF
+        if (detectLineEnding(text) == target) return
         editor.load(convertLineEndings(text, target))
+    }
+
+    fun toggleLineEnding() {
+        val editor = tabManager.activeTab?.editorState ?: return
+        val target = if (detectLineEnding(editor.text()) == LineEnding.CRLF) LineEnding.LF else LineEnding.CRLF
+        convertActiveLineEnding(target)
+    }
+
+    fun triggerOpenFolder() {
+        onLaunch {
+            val chosen = pickDirectory(ownerWindow, rootDir, s.chooseFolder) ?: return@onLaunch
+            onRootDirChange(chosen)
+            query = ""
+            onSidebarTabChange(SidebarTab.FILES)
+            onSidebarOpenChange(true)
+            showNotice(null)
+        }
+    }
+
+    fun triggerImport() {
+        onLaunch {
+            val chosen = pickImportFile(ownerWindow, rootDir, s.importAction) ?: return@onLaunch
+            val imported = withContext(Dispatchers.IO) { importDesktopFile(chosen) }
+            if (imported == null) {
+                showNotice(s.importError, isError = true)
+            } else {
+                val (title, md) = imported
+                val draftId = "import-${System.currentTimeMillis()}-${tabManager.tabs.size}"
+                val newTab = tabManager.openInitial(title, md, draftId = draftId)
+                newTab.editorState.applyPreferences(prefs)
+                if (prefs.restoreSession) {
+                    withContext(Dispatchers.IO) { onPersistDraft(newTab) }
+                }
+                showNotice("${s.importedNotice}: $title")
+            }
+        }
+    }
+
+    fun triggerExportHtml() {
+        val tab = tabManager.activeTab ?: return
+        onLaunch {
+            val chosen = pickExportSaveFile(
+                owner = ownerWindow,
+                dialogTitle = "${s.html} — ${s.saveAs}",
+                initialDir = rootDir,
+                defaultTitle = tab.title,
+                extensions = listOf(".html", ".htm"),
+            ) ?: return@onLaunch
+            val html = exportToHtml(tab.editorState.text(), tab.title, isDark)
+            val ok = runCatching {
+                withContext(Dispatchers.IO) {
+                    writeTextAtomic(chosen, html)
+                }
+            }.isSuccess
+            showNotice(
+                if (ok) "${s.htmlExported}: ${chosen.fileName}" else s.exportError,
+                isError = !ok,
+            )
+        }
+    }
+
+    fun triggerExportPdf() {
+        val tab = tabManager.activeTab ?: return
+        onLaunch {
+            val chosen = pickExportSaveFile(
+                owner = ownerWindow,
+                dialogTitle = "${s.pdf} — ${s.saveAs}",
+                initialDir = rootDir,
+                defaultTitle = tab.title,
+                extensions = listOf(".pdf"),
+            ) ?: return@onLaunch
+            val pdf = exportToPdf(tab.editorState.text(), tab.title)
+            val ok = runCatching {
+                withContext(Dispatchers.IO) { Files.write(chosen, pdf) }
+            }.isSuccess
+            showNotice(
+                if (ok) "${s.pdfExported}: ${chosen.fileName}" else s.exportError,
+                isError = !ok,
+            )
+        }
     }
 
     fun triggerOpen() {
@@ -932,10 +1076,10 @@ private fun DesktopShell(
     // Mesmo comportamento do botão de índices no rodapé: alterna a aba ou fecha a sidebar.
     fun toggleSidebarTab(target: SidebarTab) {
         if (sidebarOpen && sidebarTab == target) {
-            sidebarOpen = false
+            onSidebarOpenChange(false)
         } else {
-            sidebarTab = target
-            sidebarOpen = true
+            onSidebarTabChange(target)
+            onSidebarOpenChange(true)
         }
     }
 
@@ -1012,7 +1156,7 @@ private fun DesktopShell(
             DesktopShortcut.TOGGLE_SOURCE -> editor?.toggleSourceMode() ?: return@onRegisterShortcut false
             DesktopShortcut.INSERT_TABLE -> triggerInsertTable()
             DesktopShortcut.RICH_PASTE -> triggerRichPaste()
-            DesktopShortcut.TOGGLE_SIDEBAR -> sidebarOpen = !sidebarOpen
+            DesktopShortcut.TOGGLE_SIDEBAR -> onSidebarOpenChange(!sidebarOpen)
             DesktopShortcut.SIDEBAR_OUTLINE -> toggleSidebarTab(SidebarTab.OUTLINE)
             DesktopShortcut.SIDEBAR_FILES -> toggleSidebarTab(SidebarTab.FILES)
             DesktopShortcut.FOCUS_MODE -> editor?.toggleFocusMode() ?: return@onRegisterShortcut false
@@ -1027,6 +1171,87 @@ private fun DesktopShell(
         }
         true
     }
+
+    val latestMenuActions = rememberUpdatedState(
+        DesktopMenuActions(
+            onPrepareMenu = ::prepareMenu,
+            onNewDoc = ::triggerNewTab,
+            onNewWindow = onNewWindow,
+            onOpenFile = ::triggerOpen,
+            onOpenFolder = ::triggerOpenFolder,
+            onOpenQuickly = {
+                showQuickOpen = true
+                quickOpenQuery = ""
+            },
+            onOpenRecent = ::openFile,
+            onDailyNote = ::triggerDailyNote,
+            onOpenTemplates = ::triggerOpenTemplates,
+            onSave = { triggerSave() },
+            onSaveAs = { triggerSave(saveAs = true) },
+            onImport = ::triggerImport,
+            onExportHtml = ::triggerExportHtml,
+            onExportPdf = ::triggerExportPdf,
+            onExportPandoc = ::triggerPandocExport,
+            onPreferences = { showPreferencesModal = true },
+            onCloseTab = { tabManager.activeTab?.let { closeTab(it.id) } },
+            onUndo = { tabManager.activeTab?.editorState?.undo() },
+            onRedo = { tabManager.activeTab?.editorState?.redo() },
+            onSmartPaste = ::triggerRichPaste,
+            onCopyAs = ::copyAs,
+            onSelectLine = { runEditorMenuAction { it.selectLine() } },
+            onSelectStyleScope = { runEditorMenuAction { it.selectStyleScope() } },
+            onSelectWord = { runEditorMenuAction { it.selectWord() } },
+            onConvertLineEnding = ::convertActiveLineEnding,
+            onFind = {
+                showQuickOpen = false
+                showFindBar = true
+                findFocusReplace = false
+                findFocusNonce++
+            },
+            onFindAndReplace = {
+                showQuickOpen = false
+                showFindBar = true
+                findFocusReplace = true
+                findFocusNonce++
+            },
+            onHeadingLevel = { level -> runEditorMenuAction { it.applyHeadingLevel(level) } },
+            onStepHeading = { increase -> runEditorMenuAction { it.stepHeadingLevel(increase) } },
+            onInsertTable = ::triggerInsertTable,
+            onCodeFences = { runEditorMenuAction { it.toggleFencedBlock("```") } },
+            onMathBlock = { runEditorMenuAction { it.toggleFencedBlock("$$") } },
+            onQuote = { runEditorMenuAction { it.toggleLinePrefix("> ") } },
+            onOrderedList = { runEditorMenuAction { it.toggleLinePrefix("1. ") } },
+            onUnorderedList = { runEditorMenuAction { it.toggleLinePrefix("- ") } },
+            onTaskList = { runEditorMenuAction { it.toggleLinePrefix("- [ ] ") } },
+            onInsertParagraph = ::insertParagraph,
+            onBold = { runEditorMenuAction { it.wrapSelection("**"); true } },
+            onItalic = { runEditorMenuAction { it.wrapSelection("*"); true } },
+            onUnderline = { runEditorMenuAction { it.wrapSelection("<u>", "</u>"); true } },
+            onInlineCode = { runEditorMenuAction { it.wrapSelection("`"); true } },
+            onStrikethrough = { runEditorMenuAction { it.wrapSelection("~~"); true } },
+            onHighlight = { runEditorMenuAction { it.wrapSelection("=="); true } },
+            onHyperlink = { runEditorMenuAction { it.insertLink() } },
+            onImage = { runEditorMenuAction { it.wrapSelection("![", "]()"); true } },
+            onClearFormat = { runEditorMenuAction { it.clearFormat() } },
+            onToggleSidebar = { onSidebarOpenChange(!sidebarOpen) },
+            onShowOutline = { toggleSidebarTab(SidebarTab.OUTLINE) },
+            onShowFileTree = { toggleSidebarTab(SidebarTab.FILES) },
+            onToggleSourceMode = { tabManager.activeTab?.editorState?.toggleSourceMode() },
+            onToggleFocusMode = { tabManager.activeTab?.editorState?.toggleFocusMode() },
+            onToggleTypewriterMode = { tabManager.activeTab?.editorState?.toggleTypewriterMode() },
+            onToggleReadMode = { tabManager.activeTab?.editorState?.toggleReadMode() },
+            onToggleFavorite = {
+                tabManager.activeTab?.file?.toAbsolutePath()?.normalize()?.toString()?.let(onToggleFavorite)
+            },
+            onToggleFullscreen = onToggleFullscreen,
+            onActualSize = { setFontSize(EditorPrefs().fontSizeSp) },
+            onZoomIn = { setFontSize(prefs.fontSizeSp + 1f) },
+            onZoomOut = { setFontSize(prefs.fontSizeSp - 1f) },
+            onSelectTheme = { preset -> onPrefsChange(prefs.copy(themePreset = preset)) },
+            onWordCount = { if (tabManager.activeTab != null) showWordCountModal = true },
+            onAbout = { showAboutModal = true },
+        ),
+    )
 
     DisposableEffect(rootDir) {
         val dir = rootDir ?: return@DisposableEffect onDispose {}
@@ -1087,8 +1312,8 @@ private fun DesktopShell(
             }
             uri.startsWith(TAG_URI) -> {
                 query = "#" + uri.removePrefix(TAG_URI)
-                sidebarTab = SidebarTab.FILES
-                sidebarOpen = true
+                onSidebarTabChange(SidebarTab.FILES)
+                onSidebarOpenChange(true)
             }
             uri.startsWith(FOOTNOTE_URI) -> {
                 val id = uri.removePrefix(FOOTNOTE_URI)
@@ -1112,11 +1337,18 @@ private fun DesktopShell(
     }
 
     Box(Modifier.fillMaxSize().background(MdTokens.background)) {
-        Row(Modifier.fillMaxSize()) {
-            if (sidebarOpen) {
+        Column(Modifier.fillMaxSize()) {
+            DesktopTopMenuBar(
+                state = menuState,
+                actions = { latestMenuActions.value },
+                systemDark = systemDark,
+                s = s,
+            )
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                if (sidebarOpen) {
                 SidebarPanel(
                     sidebarTab = sidebarTab,
-                    onSelectTab = { sidebarTab = it },
+                    onSelectTab = onSidebarTabChange,
                     rootDir = rootDir,
                     entries = entries,
                     favorites = favorites,
@@ -1126,14 +1358,7 @@ private fun DesktopShell(
                     onQueryChange = { query = it },
                     hits = hits,
                     activeTab = activeTab,
-                    onPickFolder = {
-                        onLaunch {
-                            val chosen = pickDirectory(ownerWindow, rootDir, s.chooseFolder) ?: return@onLaunch
-                            onRootDirChange(chosen)
-                            query = ""
-                            showNotice(null)
-                        }
-                    },
+                    onPickFolder = ::triggerOpenFolder,
                     onOpenPath = ::openFile,
                     onSelectOpenTab = { tabId -> tabManager.select(tabId) },
                     onCreateNoteIn = { parentDir ->
@@ -1174,107 +1399,7 @@ private fun DesktopShell(
             }
 
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                HeaderBar(
-                    sidebarOpen = sidebarOpen,
-                    activeTab = activeTab,
-                    notice = notice,
-                    noticeIsError = noticeIsError,
-                    themePreset = themePreset,
-                    findOpen = showFindBar,
-                    onToggleSidebar = { sidebarOpen = !sidebarOpen },
-                    onOpenFile = ::triggerOpen,
-                    onImportFile = {
-                        onLaunch {
-                            val chosen = pickImportFile(ownerWindow, rootDir, s.importAction)
-                                ?: return@onLaunch
-                            val imported = withContext(Dispatchers.IO) { importDesktopFile(chosen) }
-                            if (imported == null) {
-                                showNotice(s.importError, isError = true)
-                            } else {
-                                val (title, md) = imported
-                                val draftId = "import-${System.currentTimeMillis()}-${tabManager.tabs.size}"
-                                val newTab = tabManager.openInitial(title, md, draftId = draftId)
-                                newTab.editorState.applyPreferences(prefs)
-                                if (prefs.restoreSession) {
-                                    withContext(Dispatchers.IO) { onPersistDraft(newTab) }
-                                }
-                                showNotice("${s.importedNotice}: $title")
-                            }
-                        }
-                    },
-                    onNewTab = ::triggerNewTab,
-                    onSave = { triggerSave() },
-                    onToggleFind = { showFindBar = !showFindBar },
-                    onInsertTable = ::triggerInsertTable,
-                    onRichPaste = ::triggerRichPaste,
-                    onExportHtml = {
-                        val tab = activeTab ?: return@HeaderBar
-                        onLaunch {
-                            val chosen = pickExportSaveFile(
-                                owner = ownerWindow,
-                                dialogTitle = "${s.html} — ${s.saveAs}",
-                                initialDir = rootDir,
-                                defaultTitle = tab.title,
-                                extensions = listOf(".html", ".htm"),
-                            ) ?: return@onLaunch
-                            val html = exportToHtml(tab.editorState.text(), tab.title, isDark)
-                            val ok = runCatching {
-                                withContext(Dispatchers.IO) {
-                                    writeTextAtomic(chosen, html)
-                                }
-                            }.isSuccess
-                            showNotice(
-                                if (ok) "${s.htmlExported}: ${chosen.fileName}" else s.exportError,
-                                isError = !ok,
-                            )
-                        }
-                    },
-                    onExportPdf = {
-                        val tab = activeTab ?: return@HeaderBar
-                        onLaunch {
-                            val chosen = pickExportSaveFile(
-                                owner = ownerWindow,
-                                dialogTitle = "${s.pdf} — ${s.saveAs}",
-                                initialDir = rootDir,
-                                defaultTitle = tab.title,
-                                extensions = listOf(".pdf"),
-                            ) ?: return@onLaunch
-                            val pdf = exportToPdf(tab.editorState.text(), tab.title)
-                            val ok = runCatching {
-                                withContext(Dispatchers.IO) { Files.write(chosen, pdf) }
-                            }.isSuccess
-                            showNotice(
-                                if (ok) "${s.pdfExported}: ${chosen.fileName}" else s.exportError,
-                                isError = !ok,
-                            )
-                        }
-                    },
-                    onToggleSource = { activeTab?.editorState?.toggleSourceMode() },
-                    onCycleTheme = onCycleTheme,
-                    onOpenPreferences = { showPreferencesModal = true },
-                    onOpenAbout = { showAboutModal = true },
-                    overflowMenu = {
-                        val activeFavKey = activeTab?.file?.toAbsolutePath()?.normalize()?.toString()
-                        DesktopOverflowMenu(
-                            recentFiles = existingRecentFiles(recentFiles),
-                            activeFile = activeTab?.file,
-                            isActiveFavorite = activeFavKey != null && activeFavKey in favorites,
-                            onToggleFavorite = { activeFavKey?.let(onToggleFavorite) },
-                            hasRootDir = rootDir != null,
-                            onDailyNote = ::triggerDailyNote,
-                            onOpenTemplates = ::triggerOpenTemplates,
-                            pandocInfo = pandocInfo,
-                            onExportPandoc = ::triggerPandocExport,
-                            onPrepare = ::prepareOverflowMenu,
-                            onCopyAs = ::copyAs,
-                            onInsertParagraph = ::insertParagraph,
-                            onOpenRecent = ::openFile,
-                            onNewWindow = onNewWindow,
-                        )
-                    },
-                )
                 if (showFindBar && activeTab != null) {
-                    HorizontalDivider(color = MdTokens.tableBorder)
                     DesktopNoteFindBar(
                         findQuery = findQuery,
                         replaceQuery = replaceQuery,
@@ -1327,16 +1452,18 @@ private fun DesktopShell(
                         },
                         onClose = { showFindBar = false },
                     )
+                    HorizontalDivider(color = MdTokens.tableBorder)
                 }
-                HorizontalDivider(color = MdTokens.tableBorder)
 
-                TabStrip(
-                    tabs = tabManager.tabs,
-                    activeTabId = activeTab?.id,
-                    onSelect = { tabManager.select(it) },
-                    onClose = ::closeTab,
-                )
-                HorizontalDivider(color = MdTokens.tableBorder)
+                if (tabManager.tabs.size > 1) {
+                    TabStrip(
+                        tabs = tabManager.tabs,
+                        activeTabId = activeTab?.id,
+                        onSelect = { tabManager.select(it) },
+                        onClose = ::closeTab,
+                    )
+                    HorizontalDivider(color = MdTokens.tableBorder)
+                }
 
                 val autocompleteNotes = remember(entries, tabManager.tabs.map { it.id to it.title }) {
                     (entries.asSequence()
@@ -1392,8 +1519,12 @@ private fun DesktopShell(
                 }
                 HorizontalDivider(color = MdTokens.tableBorder)
                 DesktopFooterBar(
+                    sidebarOpen = sidebarOpen,
                     outlineOpen = sidebarOpen && sidebarTab == SidebarTab.OUTLINE,
                     activeTab = activeTab,
+                    notice = notice,
+                    noticeIsError = noticeIsError,
+                    onToggleSidebar = { onSidebarOpenChange(!sidebarOpen) },
                     onToggleOutline = { toggleSidebarTab(SidebarTab.OUTLINE) },
                     onToggleSource = { activeTab?.editorState?.toggleSourceMode() },
                     onToggleFocus = { activeTab?.editorState?.toggleFocusMode() },
@@ -1404,6 +1535,7 @@ private fun DesktopShell(
                         if (activeTab != null) showWordCountModal = true
                     },
                 )
+            }
             }
         }
         if (showQuickOpen) {
@@ -1599,7 +1731,7 @@ private fun SidebarPanel(
             .background(MdTokens.sidebarBackground),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             SidebarTabChip(
@@ -1615,7 +1747,7 @@ private fun SidebarPanel(
                 modifier = Modifier.weight(1f),
             )
         }
-        HorizontalDivider(color = MdTokens.tableBorder)
+        HorizontalDivider(color = MdTokens.tableBorder.copy(alpha = 0.6f))
 
         if (sidebarTab == SidebarTab.FILES) {
             Row(
@@ -1880,47 +2012,44 @@ private fun SidebarPanel(
                 val blockIndex = if (focusedIndex >= 0) focusedIndex else outlineListState?.firstVisibleItemIndex ?: 0
                 val currentIndex = currentOutlineEntry(outline, blockIndex)
                 val visible = remember(outline, collapsedOutline) { visibleOutlineEntries(outline, collapsedOutline) }
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 8.dp),
+                ) {
                     items(visible, key = { "${outline[it].blockId.v}:${outline[it].blockIndex}" }) { index ->
                         val entry = outline[index]
                         val isCurrent = index == currentIndex
+                        val hasChildren = outlineHasChildren(outline, index)
+                        val indent = (14 + (entry.level - 1).coerceAtLeast(0) * 12).dp
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(IntrinsicSize.Min)
-                                .background(if (isCurrent) MdTokens.activeItemBackground else Color.Transparent)
-                                .clickable { onSelectOutlineEntry(entry) },
-                            verticalAlignment = Alignment.CenterVertically,
+                                .background(if (isCurrent) MdTokens.text.copy(alpha = 0.05f) else Color.Transparent)
+                                .clickable { onSelectOutlineEntry(entry) }
+                                .padding(
+                                    start = if (hasChildren) (indent - 10.dp).coerceAtLeast(4.dp) else indent,
+                                    top = 4.dp,
+                                    end = 12.dp,
+                                    bottom = 4.dp,
+                                ),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            Box(
-                                Modifier
-                                    .width(3.dp)
-                                    .fillMaxHeight()
-                                    .background(if (isCurrent) MdTokens.activeItemBorder else Color.Transparent),
-                            )
-                            Spacer(Modifier.width((4 + (entry.level - 1).coerceAtLeast(0) * 14).dp))
-                            Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) {
-                                if (outlineHasChildren(outline, index)) {
-                                    TreeEntryAction(
-                                        label = if (index in collapsedOutline) "▸" else "▾",
-                                        onClick = { onToggleOutlineCollapse(index) },
-                                    )
-                                }
+                            if (hasChildren) {
+                                TreeEntryAction(
+                                    label = if (index in collapsedOutline) "▸" else "▾",
+                                    onClick = { onToggleOutlineCollapse(index) },
+                                )
                             }
                             Text(
                                 text = entry.title,
-                                style = if (entry.level <= 2) {
-                                    MaterialTheme.typography.titleSmall
-                                } else {
-                                    MaterialTheme.typography.bodyMedium
-                                },
-                                color = MdTokens.text,
-                                fontWeight = if (isCurrent) FontWeight.SemiBold else null,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(start = 2.dp, top = 7.dp, end = 12.dp, bottom = 7.dp),
+                                style = TextStyle(
+                                    fontFamily = MdTokens.bodyFontFamily,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isCurrent) MdTokens.text else MdTokens.text.copy(alpha = 0.85f),
+                                ),
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
@@ -1987,12 +2116,13 @@ private fun SidebarTabChip(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                fontFamily = MdTokens.bodyFontFamily,
+                fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (selected) MdTokens.text else MdTokens.muted,
                 maxLines = 1,
@@ -2000,267 +2130,10 @@ private fun SidebarTabChip(
         }
         Box(
             modifier = Modifier
-                .fillMaxWidth()
+                .width(56.dp)
                 .height(2.dp)
-                .background(if (selected) MdTokens.activeItemBorder else Color.Transparent),
+                .background(if (selected) MdTokens.text else Color.Transparent),
         )
-    }
-}
-
-@Composable
-private fun HeaderBar(
-    sidebarOpen: Boolean,
-    activeTab: DesktopTab?,
-    notice: String?,
-    noticeIsError: Boolean,
-    themePreset: MdThemePreset,
-    findOpen: Boolean,
-    onToggleSidebar: () -> Unit,
-    onOpenFile: () -> Unit,
-    onImportFile: () -> Unit,
-    onNewTab: () -> Unit,
-    onSave: () -> Unit,
-    onToggleFind: () -> Unit,
-    onInsertTable: () -> Unit,
-    onRichPaste: () -> Unit,
-    onExportHtml: () -> Unit,
-    onExportPdf: () -> Unit,
-    onToggleSource: () -> Unit,
-    onCycleTheme: () -> Unit,
-    onOpenPreferences: () -> Unit,
-    onOpenAbout: () -> Unit,
-    overflowMenu: @Composable () -> Unit,
-) {
-    val s = LocalJotStrings.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(MdTokens.background)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onToggleSidebar) {
-                Text(if (sidebarOpen) "◧ ${s.files}" else s.files)
-            }
-            TextButton(onClick = onOpenFile) { Text(s.openFile) }
-            TextButton(onClick = onImportFile) { Text(s.importAction) }
-            TextButton(onClick = onNewTab) { Text(s.addNote) }
-            TextButton(onClick = onSave) { Text(s.save) }
-            TextButton(onClick = onToggleFind) { Text(if (findOpen) "${s.close} ${s.find}" else s.find) }
-            HeaderTapButton(label = s.table, onClick = onInsertTable)
-            HeaderTapButton(label = s.smartPaste, onClick = onRichPaste)
-            TextButton(onClick = onExportHtml) { Text(s.html) }
-            TextButton(onClick = onExportPdf) { Text(s.pdf) }
-            TextButton(onClick = onToggleSource) {
-                Text(if (activeTab?.editorState?.isSourceMode == true) "Visual" else s.source)
-            }
-            TextButton(onClick = onCycleTheme) {
-                Text("${s.theme}: ${themePreset.displayName}")
-            }
-            TextButton(onClick = onOpenPreferences) {
-                Text(s.preferences)
-            }
-            TextButton(onClick = onOpenAbout) {
-                Text(s.about)
-            }
-        }
-        // Fora da rolagem horizontal: o ⋮ fica sempre visível.
-        overflowMenu()
-
-        notice?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (noticeIsError) MaterialTheme.colorScheme.error else MdTokens.link,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-        }
-
-        if (activeTab != null) {
-            val (statusText, statusColor) = when {
-                activeTab.saveFailed -> s.saveError to MaterialTheme.colorScheme.error
-                activeTab.file == null -> s.draft to MdTokens.muted
-                activeTab.isDirty -> "•" to MdTokens.muted
-                else -> "✓" to MdTokens.muted
-            }
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = statusColor,
-                modifier = Modifier.padding(end = 12.dp),
-            )
-        }
-    }
-}
-
-/** Botão de cabeçalho sem foco próprio para preservar seleção e cursor do editor (Armadilha 5). */
-@Composable
-private fun HeaderTapButton(
-    label: String,
-    onClick: () -> Unit,
-) {
-    val currentOnClick = rememberUpdatedState(onClick)
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .pointerInput(Unit) { detectTapGestures(onTap = { currentOnClick.value() }) }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-        )
-    }
-}
-
-private enum class CopyFormat { MARKDOWN, HTML, PLAIN_TEXT }
-
-/** Menu ⋮: Copiar como, Inserir parágrafo, Favorito, Nota Diária, Modelos, Pandoc, Recentes e Nova janela. */
-@Composable
-private fun DesktopOverflowMenu(
-    recentFiles: List<Path>,
-    activeFile: Path?,
-    isActiveFavorite: Boolean,
-    onToggleFavorite: () -> Unit,
-    hasRootDir: Boolean,
-    onDailyNote: () -> Unit,
-    onOpenTemplates: () -> Unit,
-    pandocInfo: PandocInfo?,
-    onExportPandoc: (PandocFormat) -> Unit,
-    onPrepare: () -> Unit,
-    onCopyAs: (CopyFormat) -> Unit,
-    onInsertParagraph: (before: Boolean) -> Unit,
-    onOpenRecent: (Path) -> Unit,
-    onNewWindow: () -> Unit,
-) {
-    val s = LocalJotStrings.current
-    var open by remember { mutableStateOf(false) }
-    var pandocExpanded by remember { mutableStateOf(false) }
-    Box {
-        // Toque sem foco: preserva seleção e bloco focado para "Copiar como" (Armadilha 5).
-        HeaderTapButton(label = "⋮") {
-            onPrepare()
-            pandocExpanded = false
-            open = true
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            for ((label, format) in listOf(
-                s.copyAsMarkdown to CopyFormat.MARKDOWN,
-                s.copyAsHtml to CopyFormat.HTML,
-                s.copyAsPlainText to CopyFormat.PLAIN_TEXT,
-            )) {
-                DropdownMenuItem(text = { Text(label) }, onClick = {
-                    open = false
-                    onCopyAs(format)
-                })
-            }
-            HorizontalDivider(color = MdTokens.tableBorder)
-            for ((label, before) in listOf(s.insertParagraphBefore to true, s.insertParagraphAfter to false)) {
-                DropdownMenuItem(text = { Text(label) }, onClick = {
-                    open = false
-                    onInsertParagraph(before)
-                })
-            }
-            if (activeFile != null) {
-                HorizontalDivider(color = MdTokens.tableBorder)
-                DropdownMenuItem(
-                    text = { Text(if (isActiveFavorite) "★ ${s.unfavorite}" else "☆ ${s.favorite}") },
-                    onClick = {
-                        open = false
-                        onToggleFavorite()
-                    },
-                )
-            }
-            HorizontalDivider(color = MdTokens.tableBorder)
-            DropdownMenuItem(
-                text = { Text(s.dailyNote) },
-                enabled = hasRootDir,
-                onClick = {
-                    open = false
-                    onDailyNote()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(s.templates) },
-                enabled = hasRootDir,
-                onClick = {
-                    open = false
-                    onOpenTemplates()
-                },
-            )
-            if (pandocInfo != null) {
-                HorizontalDivider(color = MdTokens.tableBorder)
-                DropdownMenuItem(
-                    text = { Text(s.exportPandoc) },
-                    trailingIcon = {
-                        Text(
-                            if (pandocExpanded) "▾" else "▸",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MdTokens.muted,
-                        )
-                    },
-                    onClick = { pandocExpanded = !pandocExpanded },
-                )
-                if (pandocExpanded) {
-                    for (format in PandocFormat.entries) {
-                        DropdownMenuItem(
-                            text = { Text("  ${format.label}") },
-                            onClick = {
-                                open = false
-                                pandocExpanded = false
-                                onExportPandoc(format)
-                            },
-                        )
-                    }
-                }
-            }
-            HorizontalDivider(color = MdTokens.tableBorder)
-            Text(
-                text = s.recentFiles,
-                style = MaterialTheme.typography.labelMedium,
-                color = MdTokens.muted,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-            if (recentFiles.isEmpty()) {
-                DropdownMenuItem(text = { Text(s.noRecentFiles) }, onClick = {}, enabled = false)
-            }
-            for (path in recentFiles) {
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(path.fileName?.toString() ?: path.toString(), maxLines = 1)
-                            Text(
-                                text = path.parent?.toString().orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MdTokens.muted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    onClick = {
-                        open = false
-                        onOpenRecent(path)
-                    },
-                )
-            }
-            HorizontalDivider(color = MdTokens.tableBorder)
-            DropdownMenuItem(
-                text = { Text(s.newWindow) },
-                trailingIcon = { Text("Ctrl+Shift+N", style = MaterialTheme.typography.labelSmall, color = MdTokens.muted) },
-                onClick = {
-                    open = false
-                    onNewWindow()
-                },
-            )
-        }
     }
 }
 
@@ -2522,8 +2395,12 @@ private fun DesktopFindOptionChip(
 
 @Composable
 private fun DesktopFooterBar(
+    sidebarOpen: Boolean,
     outlineOpen: Boolean,
     activeTab: DesktopTab?,
+    notice: String?,
+    noticeIsError: Boolean,
+    onToggleSidebar: () -> Unit,
     onToggleOutline: () -> Unit,
     onToggleSource: () -> Unit,
     onToggleFocus: () -> Unit,
@@ -2543,6 +2420,11 @@ private fun DesktopFooterBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        FooterToggleButton(
+            label = "◧",
+            active = sidebarOpen,
+            onClick = onToggleSidebar,
+        )
         FooterToggleButton(
             label = s.outline,
             active = outlineOpen,
@@ -2577,8 +2459,34 @@ private fun DesktopFooterBar(
                 )
             },
         )
-        Spacer(Modifier.weight(1f))
+        Box(
+            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            notice?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (noticeIsError) MaterialTheme.colorScheme.error else MdTokens.link,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (activeTab != null) {
+            val (statusText, statusColor) = when {
+                activeTab.saveFailed -> s.saveError to MaterialTheme.colorScheme.error
+                activeTab.file == null -> s.draft to MdTokens.muted
+                activeTab.isDirty -> "•" to MdTokens.muted
+                else -> "✓" to MdTokens.muted
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = statusColor,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
             // Final de linha do arquivo (LF/CRLF); clicar converte para o outro.
             val lineEnding = remember(activeTab.id, activeTab.editorState.doc) {
                 detectLineEnding(activeTab.editorState.text())
