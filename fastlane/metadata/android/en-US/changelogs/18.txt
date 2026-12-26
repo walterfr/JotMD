@@ -1,0 +1,3 @@
+- Over-the-air updates in the GitHub/itch APK and on Windows (MSI): the app tells you when a new version is out and installs it with one tap, checking its SHA-256. Can be turned off in Preferences.
+- "Check for Updates" button in the About screen.
+- The F-Droid build still has no network access and is updated by F-Droid itself.

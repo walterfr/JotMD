@@ -1,0 +1,3 @@
+- Atualização automática (OTA) no APK do GitHub/itch e no Windows (MSI): o app avisa quando sai versão nova e instala com um toque, conferindo o SHA-256. Pode ser desligada nas Preferências.
+- Botão "Verificar atualizações" na tela Sobre.
+- A versão do F-Droid continua sem acesso à rede e é atualizada pelo próprio F-Droid.
