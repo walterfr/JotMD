@@ -46,6 +46,7 @@ data class EditorPrefs(
     val restoreSession: Boolean = true,
     val bodyFont: BodyFont = BodyFont.THEME,
     val lineHeightMultiplier: Float = 1.6f,
+    val checkUpdates: Boolean = true,
 ) {
     /**
      * Garante valores dentro das faixas suportadas pelo editor:
@@ -74,6 +75,7 @@ data class EditorPrefs(
         KEY_RESTORE_SESSION to restoreSession.toString(),
         KEY_BODY_FONT to bodyFont.id,
         KEY_LINE_HEIGHT_MULTIPLIER to lineHeightMultiplier.toString(),
+        KEY_CHECK_UPDATES to checkUpdates.toString(),
     )
 
     companion object {
@@ -86,6 +88,7 @@ data class EditorPrefs(
         private const val KEY_RESTORE_SESSION = "restoreSession"
         private const val KEY_BODY_FONT = "bodyFont"
         private const val KEY_LINE_HEIGHT_MULTIPLIER = "lineHeightMultiplier"
+        private const val KEY_CHECK_UPDATES = "checkUpdates"
 
         fun fromMap(map: Map<String, String>): EditorPrefs {
             val defaults = EditorPrefs()
@@ -118,6 +121,7 @@ data class EditorPrefs(
                 restoreSession = restore,
                 bodyFont = BodyFont.fromId(map[KEY_BODY_FONT]),
                 lineHeightMultiplier = lineHeight,
+                checkUpdates = map[KEY_CHECK_UPDATES]?.trim()?.lowercase()?.toBooleanStrictOrNull() ?: defaults.checkUpdates,
             ).normalized()
         }
     }

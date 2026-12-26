@@ -47,6 +47,17 @@ android {
                 useDebugSigning -> signingConfig = signingConfigs.getByName("debug")
             }
         }
+        // APK do GitHub/itch: release + atualização OTA (src/github, com rede). O F-Droid
+        // continua construindo `release`, sem rede nem auto-update.
+        create("github") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+        }
+    }
+    sourceSets {
+        getByName("debug").java.srcDir("src/noupdater/kotlin")
+        getByName("release").java.srcDir("src/noupdater/kotlin")
+        getByName("github").java.srcDir("src/github/kotlin")
     }
 
     buildFeatures { compose = true }

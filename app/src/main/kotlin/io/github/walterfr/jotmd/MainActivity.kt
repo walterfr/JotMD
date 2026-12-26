@@ -130,6 +130,7 @@ import io.github.walterfr.jotmd.core.outlineHasChildren
 import io.github.walterfr.jotmd.core.visibleOutlineEntries
 import io.github.walterfr.jotmd.core.selectionStatsOf
 import io.github.walterfr.jotmd.core.suggestedMarkdownTitle
+import io.github.walterfr.jotmd.core.UpdateCheck
 import io.github.walterfr.jotmd.core.tagsIn
 import io.github.walterfr.jotmd.core.toggleFavorite
 import io.github.walterfr.jotmd.widget.PREF_WIDGET_DAILY_MODE
@@ -139,6 +140,7 @@ import io.github.walterfr.jotmd.widget.updateAllJotWidgets
 import io.github.walterfr.jotmd.editor.AppLanguage
 import io.github.walterfr.jotmd.editor.BodyFont
 import io.github.walterfr.jotmd.editor.PrefsPreview
+import io.github.walterfr.jotmd.editor.UpdateDialog
 import io.github.walterfr.jotmd.editor.DarkMdPalette
 import io.github.walterfr.jotmd.editor.EditorPrefs
 import io.github.walterfr.jotmd.editor.FOOTNOTE_URI
@@ -625,6 +627,27 @@ private fun EditorHostScreen(
     }
 
     val scope = rememberCoroutineScope()
+
+    // OTA (só no APK do GitHub, build type `github`): checa ao iniciar e pelo Sobre.
+    var updateShown by remember { mutableStateOf(false) }
+    var updateRelease by remember { mutableStateOf<UpdateCheck.Release?>(null) }
+    var updateBusy by remember { mutableStateOf(false) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+    val checkForUpdate: (Boolean) -> Unit = { manual ->
+        scope.launch {
+            val current = runCatching {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+            }.getOrDefault("")
+            val latest = withContext(Dispatchers.IO) { UpdateCheck.fetchLatest() }
+            updateRelease = latest?.takeIf { UpdateCheck.isNewer(current, it.version) }
+            updateError = if (manual && latest == null) "api.github.com" else null
+            if (updateRelease != null || manual) updateShown = true
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (AppUpdater.enabled && prefsState.checkUpdates) checkForUpdate(false)
+    }
 
     var showFindBar by remember { mutableStateOf(false) }
     val findFocus = remember { FocusRequester() }
@@ -2175,7 +2198,42 @@ private fun EditorHostScreen(
     }
 
     if (showAboutDialog) {
-        AboutDialog(onDismiss = { showAboutDialog = false })
+        AboutDialog(
+            onDismiss = { showAboutDialog = false },
+            onCheckUpdates = if (AppUpdater.enabled) {
+                { showAboutDialog = false; checkForUpdate(true) }
+            } else {
+                null
+            },
+        )
+    }
+
+    if (updateShown) {
+        UpdateDialog(
+            newVersion = updateRelease?.version,
+            busy = updateBusy,
+            error = updateError,
+            onInstall = {
+                updateRelease?.let { release ->
+                    updateBusy = true
+                    updateError = null
+                    scope.launch {
+                        try {
+                            AppUpdater.install(context, release)
+                            updateShown = false
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            updateError = e.message ?: e.javaClass.simpleName
+                        } finally {
+                            updateBusy = false
+                        }
+                    }
+                }
+            },
+            onReleaseNotes = { updateRelease?.let { runCatching { defaultUriHandler.openUri(it.pageUrl) } } },
+            onDismiss = { updateShown = false },
+        )
     }
 }
 
@@ -2563,7 +2621,7 @@ private fun TemplatesDialog(
 }
 
 @Composable
-private fun AboutDialog(onDismiss: () -> Unit) {
+private fun AboutDialog(onDismiss: () -> Unit, onCheckUpdates: (() -> Unit)?) {
     val s = LocalJotStrings.current
     val context = LocalContext.current
     val defaultUriHandler = LocalUriHandler.current
@@ -2593,6 +2651,9 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(s.aboutDescription, style = MaterialTheme.typography.bodyMedium)
+                if (onCheckUpdates != null) {
+                    TextButton(onClick = onCheckUpdates) { Text(s.checkForUpdates) }
+                }
                 HorizontalDivider()
                 Text(
                     text = s.supportProject,
@@ -2926,6 +2987,19 @@ private fun PreferencesDialog(
                         checked = prefsState.restoreSession,
                         onCheckedChange = { onUpdatePrefs(prefsState.copy(restoreSession = it)) },
                     )
+                }
+                if (AppUpdater.enabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(s.checkUpdatesOnStart, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = prefsState.checkUpdates,
+                            onCheckedChange = { onUpdatePrefs(prefsState.copy(checkUpdates = it)) },
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

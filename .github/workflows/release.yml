@@ -68,15 +68,15 @@ jobs:
           fi
 
       - name: Rodar testes JVM e compilar APK Release
-        run: ./gradlew test :app:assembleRelease --no-daemon
+        run: ./gradlew test :app:assembleGithub --no-daemon
 
       - name: Empacotar APK em dist/
         shell: bash
         run: |
           mkdir -p dist
-          APK=$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n 1)
+          APK=$(find app/build/outputs/apk/github -maxdepth 1 -type f -name '*.apk' | head -n 1)
           if [[ -z "$APK" ]]; then
-            echo "Nenhum APK gerado em app/build/outputs/apk/release" >&2
+            echo "Nenhum APK gerado em app/build/outputs/apk/github" >&2
             exit 1
           fi
           cp "$APK" "dist/jotmd-android-${{ steps.meta.outputs.version }}.apk"

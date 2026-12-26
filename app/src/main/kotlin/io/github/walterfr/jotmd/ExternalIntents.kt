@@ -27,6 +27,7 @@ private const val PREF_LANGUAGE = "language"
 private const val PREF_RESTORE_SESSION = "restore_session"
 private const val PREF_BODY_FONT = "body_font"
 private const val PREF_LINE_HEIGHT_MULTIPLIER = "line_height_multiplier"
+private const val PREF_CHECK_UPDATES = "check_updates"
 private const val PREF_OPEN_TABS = "open_tab_uris"
 private const val PREF_ACTIVE_TAB_KEY = "active_tab_key"
 private const val PREF_FAVORITES = "favorites"
@@ -172,6 +173,7 @@ fun loadAndroidPrefs(prefs: SharedPreferences): EditorPrefs {
         restoreSession = restoreSession,
         bodyFont = BodyFont.fromId(runCatching { prefs.getString(PREF_BODY_FONT, null) }.getOrNull()),
         lineHeightMultiplier = lineHeightMultiplier,
+        checkUpdates = runCatching { prefs.getBoolean(PREF_CHECK_UPDATES, defaults.checkUpdates) }.getOrDefault(defaults.checkUpdates),
     ).normalized()
 }
 
@@ -189,6 +191,7 @@ fun saveAndroidPrefs(prefs: SharedPreferences, value: EditorPrefs) {
         .putBoolean(PREF_RESTORE_SESSION, normalized.restoreSession)
         .putString(PREF_BODY_FONT, normalized.bodyFont.id)
         .putFloat(PREF_LINE_HEIGHT_MULTIPLIER, normalized.lineHeightMultiplier)
+        .putBoolean(PREF_CHECK_UPDATES, normalized.checkUpdates)
         .apply()
 }
 

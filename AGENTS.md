@@ -256,6 +256,18 @@ Concluído em `v0.9.1` (`versionCode 17`):
 - **editor:** `MdTokens.themeSansFontFamily`/`themeSerifFontFamily` (temas `GitHub`/`Whitey`/`Night` em sans e `Newsprint`/`Pixyll` em serif) + 42 rótulos PT-BR/EN de menus do Typora em `JotStrings.kt`.
 - **desktop (Windows):** fonte padrão **Open Sans** (SIL OFL em `desktop/src/main/resources/fonts/`, fallback `Segoe UI`/`Georgia`), barra lateral oculta por padrão (`sidebarOpen = false`), `TabStrip` exibida só com 2+ abas, `DesktopTopMenuBar` (`28.dp`, 7 menus do Typora com hover-switch e preservação de foco/seleção) acompanhando Dark Mode do Windows (`AppsUseLightTheme`) ou tema escuro do editor, e painel `Índices` redesenhado com quebra de linha natural e destaque sutil.
 
+Próxima versão (não lançada):
+
+- **Atualização OTA:** `core-md/UpdateCheck.kt` (último release via API do GitHub, só URLs
+  `releases/download/` do repo, SHA-256 conferido contra `SHA256SUMS.txt`, limites de tamanho),
+  `EditorPrefs.checkUpdates` + `UpdateDialog` (editor). Android: build type **`github`**
+  (`app/src/github/`: `INTERNET` + `REQUEST_INSTALL_PACKAGES` + `PackageInstaller`), usado pelo
+  `release.yml` (`assembleGithub`) para GitHub/itch; `debug`/`release` usam o stub
+  `app/src/noupdater/` — o F-Droid segue construindo `release` **sem rede** (conferir com
+  `aapt2 dump permissions`). Desktop: `DesktopUpdater.kt` só no app empacotado
+  (`jpackage.app-version`); MSI/EXE em Program Files baixa o `.msi` e roda `msiexec /i`, portátil
+  só abre a página do release. Quem tem a v0.9.1 ou anterior instala a próxima à mão uma vez.
+
 Validado no tablet (`TB361FU`, Android 16 via `adb`) e no Desktop Windows (ABNT/ABNT2):
 
 - **Tablet:** emoji `:rocket:`/`:smile:`/`:heart:`, menu `⋮` preserva foco (`Copiar como Markdown`

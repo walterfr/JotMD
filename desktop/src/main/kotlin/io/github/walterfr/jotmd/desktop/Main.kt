@@ -134,6 +134,8 @@ import io.github.walterfr.jotmd.editor.TAG_URI
 import io.github.walterfr.jotmd.editor.WIKI_URI
 import io.github.walterfr.jotmd.editor.WhiteyMdPalette
 import io.github.walterfr.jotmd.editor.stringsFor
+import io.github.walterfr.jotmd.core.UpdateCheck
+import io.github.walterfr.jotmd.editor.UpdateDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -404,19 +406,41 @@ private fun JotWindow(
         themePreset = prefsState.themePreset,
     )
 
-    Window(
-        onCloseRequest = {
-            saveTabScrollPosition(tabManager.activeTab)
-            tabManager.saveAll()
-            if (prefsState.restoreSession) {
-                for (tab in tabManager.tabs) {
-                    persistTabDraft(tab)
-                }
-                configStore.drafts.pruneOldDrafts()
+    val closeWindow: () -> Unit = {
+        saveTabScrollPosition(tabManager.activeTab)
+        tabManager.saveAll()
+        if (prefsState.restoreSession) {
+            for (tab in tabManager.tabs) {
+                persistTabDraft(tab)
             }
-            persistSessionSnapshot()
-            onClose()
-        },
+            configStore.drafts.pruneOldDrafts()
+        }
+        persistSessionSnapshot()
+        onClose()
+    }
+
+    // OTA: só no app empacotado (jpackage). Checa ao abrir a 1ª janela e pelo Sobre.
+    var updateShown by remember { mutableStateOf(false) }
+    var updateRelease by remember { mutableStateOf<UpdateCheck.Release?>(null) }
+    var updateBusy by remember { mutableStateOf(false) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+    val checkForUpdate: (Boolean) -> Unit = { manual ->
+        val current = DesktopUpdater.currentVersion
+        if (current != null) {
+            scope.launch {
+                val latest = withContext(Dispatchers.IO) { UpdateCheck.fetchLatest() }
+                updateRelease = latest?.takeIf { UpdateCheck.isNewer(current, it.version) }
+                updateError = if (manual && latest == null) "api.github.com" else null
+                if (updateRelease != null || manual) updateShown = true
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (restoreSession && prefsState.checkUpdates) checkForUpdate(false)
+    }
+
+    Window(
+        onCloseRequest = closeWindow,
         title = "JotMD — $dirtyMark${active?.title ?: strings.untitled}",
         icon = remember { loadWindowIcon() },
         state = windowState,
@@ -478,7 +502,39 @@ private fun JotWindow(
                     listStates = listStates,
                     onSaveScrollPosition = ::saveTabScrollPosition,
                     onNewWindow = onNewWindow,
+                    onCheckUpdates = if (DesktopUpdater.currentVersion != null) {
+                        { checkForUpdate(true) }
+                    } else {
+                        null
+                    },
                 )
+                if (updateShown) {
+                    UpdateDialog(
+                        newVersion = updateRelease?.version,
+                        busy = updateBusy,
+                        error = updateError,
+                        onInstall = if (DesktopUpdater.installedViaMsi) {
+                            {
+                                updateRelease?.let { release ->
+                                    updateBusy = true
+                                    updateError = null
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            runCatching { DesktopUpdater.downloadAndLaunch(release) }
+                                        }
+                                        updateBusy = false
+                                        result.onSuccess { updateShown = false; closeWindow() }
+                                            .onFailure { updateError = it.message ?: it.javaClass.simpleName }
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        onReleaseNotes = { updateRelease?.let { openExternalUri(it.pageUrl) } },
+                        onDismiss = { updateShown = false },
+                    )
+                }
             }
         }
     }
@@ -578,6 +634,7 @@ private fun DesktopShell(
     listStates: MutableMap<Long, LazyListState>,
     onSaveScrollPosition: (DesktopTab?) -> Unit,
     onNewWindow: () -> Unit,
+    onCheckUpdates: (() -> Unit)?,
 ) {
     val s = LocalJotStrings.current
     val isDark = prefs.themePreset.isDark
@@ -1591,7 +1648,10 @@ private fun DesktopShell(
             )
         }
         if (showAboutModal) {
-            AboutModal(onDismiss = { showAboutModal = false })
+            AboutModal(
+                onDismiss = { showAboutModal = false },
+                onCheckUpdates = onCheckUpdates?.let { check -> { showAboutModal = false; check() } },
+            )
         }
         treeDialog?.let { dialog ->
             TreeCrudModal(
@@ -2613,7 +2673,7 @@ private fun paletteForPreset(preset: MdThemePreset): MdPalette = when (preset) {
 
 /** Modal Sobre com links de apoio, payload Pix e assinatura local. */
 @Composable
-private fun AboutModal(onDismiss: () -> Unit) {
+private fun AboutModal(onDismiss: () -> Unit, onCheckUpdates: (() -> Unit)?) {
     val s = LocalJotStrings.current
     var pixCopied by remember { mutableStateOf(false) }
 
@@ -2675,6 +2735,9 @@ private fun AboutModal(onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MdTokens.text,
                 )
+                if (onCheckUpdates != null) {
+                    TextButton(onClick = onCheckUpdates) { Text(s.checkForUpdates) }
+                }
                 HorizontalDivider(color = MdTokens.tableBorder)
                 Text(
                     text = s.supportProject,
@@ -3057,6 +3120,19 @@ private fun PreferencesModal(
                         checked = prefs.restoreSession,
                         onCheckedChange = { onPrefsChange(prefs.copy(restoreSession = it)) },
                     )
+                }
+                if (DesktopUpdater.currentVersion != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(s.checkUpdatesOnStart, style = MaterialTheme.typography.bodyMedium, color = MdTokens.text)
+                        Switch(
+                            checked = prefs.checkUpdates,
+                            onCheckedChange = { onPrefsChange(prefs.copy(checkUpdates = it)) },
+                        )
+                    }
                 }
             }
         }
