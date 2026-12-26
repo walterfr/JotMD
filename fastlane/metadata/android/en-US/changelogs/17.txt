@@ -1,0 +1,3 @@
+- Theme-matched typography aligned with Typora (sans on GitHub/Whitey/Night and serif on Newsprint/Pixyll; Open Sans default on Desktop).
+- Cleaner Windows Desktop UI: Typora-style top menu bar following system dark mode, sidebar hidden by default, and tab bar shown only with 2+ open documents.
+- Redesigned Desktop Outline panel with natural line wrapping and subtle active heading highlight.

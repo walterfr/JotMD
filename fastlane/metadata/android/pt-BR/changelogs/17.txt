@@ -1,0 +1,3 @@
+- Fontes por tema alinhadas ao Typora (sans em GitHub/Whitey/Night e serif em Newsprint/Pixyll; Open Sans padrão no Desktop).
+- Desktop Windows mais limpo: barra de menus superior estilo Typora acompanhando o tema escuro do sistema, barra lateral oculta por padrão e barra de abas exibida apenas com 2+ documentos.
+- Painel Índices no Desktop redesenhado com quebra de linha nos títulos e destaque sutil.

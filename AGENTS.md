@@ -251,6 +251,11 @@ Concluído em `v0.9.0` (`versionCode 16`):
   busca global incluindo buffers não salvos (`searchDesktopWorkspace`) e exportação opcional via
   Pandoc (`PandocBridge.kt` sem shell, timeout e saída limitada a 1 MiB).
 
+Concluído em `v0.9.1` (`versionCode 17`):
+
+- **editor:** `MdTokens.themeSansFontFamily`/`themeSerifFontFamily` (temas `GitHub`/`Whitey`/`Night` em sans e `Newsprint`/`Pixyll` em serif) + 42 rótulos PT-BR/EN de menus do Typora em `JotStrings.kt`.
+- **desktop (Windows):** fonte padrão **Open Sans** (SIL OFL em `desktop/src/main/resources/fonts/`, fallback `Segoe UI`/`Georgia`), barra lateral oculta por padrão (`sidebarOpen = false`), `TabStrip` exibida só com 2+ abas, `DesktopTopMenuBar` (`28.dp`, 7 menus do Typora com hover-switch e preservação de foco/seleção) acompanhando Dark Mode do Windows (`AppsUseLightTheme`) ou tema escuro do editor, e painel `Índices` redesenhado com quebra de linha natural e destaque sutil.
+
 Validado no tablet (`TB361FU`, Android 16 via `adb`) e no Desktop Windows (ABNT/ABNT2):
 
 - **Tablet:** emoji `:rocket:`/`:smile:`/`:heart:`, menu `⋮` preserva foco (`Copiar como Markdown`
