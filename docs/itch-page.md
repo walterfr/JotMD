@@ -9,6 +9,7 @@ Configuração (feita na página, não no código):
   Na página, marcar a plataforma de cada canal (Android / Windows).
 - **Secret no GitHub:** `BUTLER_API_KEY` (gerada em itch.io → Settings → API keys).
   Sem ele o job só avisa e sai sem falhar.
+- **Cover image:** `docs/itch-cover.png` (630x500, ícone + print do editor no tablet).
 - **Tags:** markdown, notes, writing, editor, typora, open-source, android, windows
 
 ## Descrição (PT-BR)
