@@ -28,6 +28,10 @@ Leitor e editor de Markdown nativo para **Android** e **Windows Desktop**, com U
 
 Baixe os instaladores e checksums (`SHA256SUMS.txt`) na página de [**GitHub Releases**](https://github.com/walterfr/JotMD/releases/latest) ou no [**itch.io**](https://walterfr.itch.io/jotmd):
 
+[<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/walterfr/JotMD)
+
+**Android via [Obtainium](https://github.com/ImranR98/Obtainium):** toque no selo acima ou adicione `https://github.com/walterfr/JotMD` no Obtainium; ele baixa o APK dos releases e atualiza a cada versão nova (pode desligar a verificação do próprio JotMD nas Preferências).
+
 | Plataforma | Artefato | Observação |
 |---|---|---|
 | Android 8.0+ | `jotmd-android-0.11.0.apk` | Assinado via release CI; com atualização pelo próprio app (permissões de internet e de instalar pacotes) |

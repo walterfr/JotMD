@@ -25,6 +25,7 @@ pré-visualização.
 - Exporta HTML e PDF; importa HTML, DOCX e EPUB
 - Grava o seu arquivo byte a byte: nada é reformatado sem você pedir
 - Livre e de código aberto (MIT): https://github.com/walterfr/JotMD · em breve no F-Droid (em revisão)
+- Android também pelo Obtainium: https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/walterfr/JotMD
 
 Grátis. Se ele for útil, considere uma doação.
 
@@ -40,5 +41,6 @@ experience: what you type is rendered in place, block by block, no preview pane.
 - Exports HTML and PDF; imports HTML, DOCX and EPUB
 - Saves your file byte for byte: nothing is reformatted unless you ask
 - Free and open source (MIT): https://github.com/walterfr/JotMD · coming soon to F-Droid (under review)
+- Android also via Obtainium: https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/walterfr/JotMD
 
 Free. If it helps you, consider a donation.
