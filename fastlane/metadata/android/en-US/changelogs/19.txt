@@ -1,0 +1,2 @@
+- Tables with full grid, striped rows and full width, like Typora.
+- List bullets sized like Typora.

@@ -1,0 +1,2 @@
+- Tabelas com grade completa, linhas listradas e largura total, como no Typora.
+- Marcador de lista no tamanho do Typora.

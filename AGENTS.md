@@ -268,6 +268,13 @@ Concluído em `v0.10.0` (`versionCode 18`):
   (`jpackage.app-version`); MSI/EXE em Program Files baixa o `.msi` e roda `msiexec /i`, portátil
   só abre a página do release. Quem tem a v0.9.1 ou anterior instala a próxima à mão uma vez.
 
+Concluído em `v0.10.1` (`versionCode 19`):
+
+- **Tabela e lista como o tema github do Typora:** grade em todas as células, listras em
+  `thead`/`tr:nth-child(2n)`, padding `6×13`, largura 100% com sobra repartida na proporção
+  da largura natural (`tableColumnWidths` em `BlockParts.kt`; tabela larga rola) e disco da
+  lista desenhado (~0.35em, centrado na 1ª linha) em vez do glifo `•`.
+
 Validado no tablet (`TB361FU`, Android 16 via `adb`) e no Desktop Windows (ABNT/ABNT2):
 
 - **Tablet:** emoji `:rocket:`/`:smile:`/`:heart:`, menu `⋮` preserva foco (`Copiar como Markdown`
