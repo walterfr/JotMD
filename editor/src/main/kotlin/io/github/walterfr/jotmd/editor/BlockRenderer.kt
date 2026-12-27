@@ -26,7 +26,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -547,11 +552,24 @@ private fun ListBlock(
                 } else {
                     Modifier.width(28.dp)
                 }
-                BasicText(
-                    AnnotatedString(markerLabel(row)),
-                    tap,
-                    style = bodyStyle,
-                )
+                val label = markerLabel(row)
+                if (label == "•" || label == "◦") {
+                    // `list-style: disc` do navegador é maior que o glifo "•" na mesma fonte
+                    // (~0.35em); desenha o disco centrado na 1ª linha, como o Typora.
+                    val lineHeight = with(LocalDensity.current) { MdTokens.bodyLineHeight.toDp() }
+                    val color = MdTokens.text
+                    val filled = label == "•"
+                    Box(
+                        tap.height(lineHeight).drawBehind {
+                            val r = MdTokens.base.toPx() * 0.175f
+                            val center = Offset(r + 6.dp.toPx(), size.height / 2)
+                            if (filled) drawCircle(color, r, center)
+                            else drawCircle(color, r - 0.5.dp.toPx(), center, style = Stroke(1.dp.toPx()))
+                        },
+                    )
+                } else {
+                    BasicText(AnnotatedString(label), tap, style = bodyStyle)
+                }
                 BasicText(row.content, style = bodyStyle)
             }
         }
@@ -674,16 +692,19 @@ private fun TableBlock(
                         text = table.headers[col],
                         align = align,
                         header = true,
+                        firstColumn = col == 0,
                         refs = refs,
                         searchQuery = searchQuery,
                         searchCaseSensitive = searchCaseSensitive,
                         searchWholeWord = searchWholeWord,
                         searchRegex = searchRegex,
                     )
-                    for (row in table.rows) {
+                    for ((rowIndex, row) in table.rows.withIndex()) {
                         TableCell(
                             text = row[col],
                             align = align,
+                            striped = rowIndex % 2 == 1,
+                            firstColumn = col == 0,
                             refs = refs,
                             searchQuery = searchQuery,
                             searchCaseSensitive = searchCaseSensitive,
@@ -751,12 +772,16 @@ private fun TableCell(
     text: String,
     align: TextAlign,
     header: Boolean = false,
+    striped: Boolean = false,
+    firstColumn: Boolean = false,
     refs: DocRefs = DocRefs.EMPTY,
     searchQuery: String = "",
     searchCaseSensitive: Boolean = false,
     searchWholeWord: Boolean = false,
     searchRegex: Boolean = false,
 ) {
+    val borderColor = MdTokens.tableBorder
+    val rowBackground = if (header || striped) MdTokens.fenceBackground else Color.Transparent
     val rendered = rememberInlineText(
         source = text,
         refs = refs,
@@ -766,15 +791,27 @@ private fun TableCell(
         searchRegex = searchRegex,
         activeSearchRange = null,
     )
+    // Grade do tema github do Typora: `th, td { border: 1px solid #dfe2e5; padding: 6px 13px }`,
+    // `thead, tr:nth-child(2n) { background: #f8f8f8 }`. Cada célula pinta direita/baixo;
+    // a 1ª coluna pinta a esquerda e o cabeçalho o topo, para não dobrar a linha.
     BasicText(
         rendered,
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .background(rowBackground)
+            .drawBehind {
+                val w = 1.dp.toPx()
+                drawRect(borderColor, Offset(size.width - w, 0f), Size(w, size.height))
+                drawRect(borderColor, Offset(0f, size.height - w), Size(size.width, w))
+                if (firstColumn) drawRect(borderColor, Offset.Zero, Size(w, size.height))
+                if (header) drawRect(borderColor, Offset.Zero, Size(size.width, w))
+            }
+            .padding(horizontal = 13.dp, vertical = 6.dp),
         style = bodyStyle.copy(
             fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
             textAlign = align,
         ),
     )
-    Box(Modifier.fillMaxWidth().height(1.dp).background(MdTokens.tableBorder))
 }
 
 private fun markerLabel(row: ListRow): String = when {
