@@ -3,6 +3,12 @@ package io.github.walterfr.jotmd.editor
 /** Largura máxima (px) do bitmap decodificado. Mais que isso é memória gasta sem ganho visível. */
 internal const val IMAGE_TARGET_WIDTH = 2048
 
+/** Texto no lugar da imagem: motivo (`null` enquanto carrega) seguido do alt. */
+internal fun imageFallbackLabel(reason: String?, alt: String, fallbackAlt: String): String {
+    val name = alt.ifBlank { fallbackAlt }
+    return if (reason == null) name else "$reason: $name"
+}
+
 /**
  * Menor potência de 2 que deixa a largura decodificada <= [target].
  * `inSampleSize` só aceita potências de 2 de forma exata; dimensão inválida (0 ou

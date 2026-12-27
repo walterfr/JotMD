@@ -67,29 +67,98 @@ class DesktopTab(
     var saveFailed: Boolean by mutableStateOf(saveFailed)
     var draftId: String? by mutableStateOf(draftId)
 
+    /** Carimbo do arquivo na última leitura/gravação; detecta alteração externa. */
+    var diskStamp: DiskStamp? = null
+
+    /** O arquivo mudou por fora e há edições pendentes: nada é gravado até o usuário decidir. */
+    var externalConflict: Boolean by mutableStateOf(false)
+
     val isDirty: Boolean
         get() = file != null && editorState.text() != lastSaved
+}
+
+/** mtime + tamanho de um arquivo. */
+data class DiskStamp(val modifiedMillis: Long, val size: Long)
+
+/** `null` quando o arquivo não existe ou não pode ser lido. */
+fun diskStampOf(path: Path): DiskStamp? = runCatching {
+    val attrs = Files.readAttributes(path, BasicFileAttributes::class.java)
+    DiskStamp(attrs.lastModifiedTime().toMillis(), attrs.size())
+}.getOrNull()
+
+/**
+ * `true` se o arquivo de [tab] tem conteúdo que o app não conhece. O arquivo só é lido quando o
+ * carimbo muda; se o conteúdo for o mesmo (ex.: só o mtime mudou), apenas atualiza o carimbo.
+ */
+private fun changedOnDisk(tab: DesktopTab, path: Path, finalNewline: Boolean): Boolean {
+    val known = tab.diskStamp ?: return false
+    // Não é mais um arquivo comum (ex.: virou pasta): deixa a gravação falhar como erro de E/S.
+    if (!Files.isRegularFile(path)) return false
+    val stamp = diskStampOf(path) ?: return false
+    if (stamp == known) return false
+    val disk = runCatching { Files.readString(path, StandardCharsets.UTF_8) }.getOrNull() ?: return true
+    val ours = listOfNotNull(tab.lastSaved, tab.editorState.text())
+    if (ours.any { disk == it || (finalNewline && disk == ensureFinalNewline(it)) }) {
+        tab.diskStamp = stamp
+        return false
+    }
+    return true
+}
+
+/** Descarta o buffer de [tab] e relê o arquivo. */
+fun reloadFromDisk(tab: DesktopTab): Boolean {
+    val path = tab.file ?: return false
+    val stamp = diskStampOf(path)
+    val text = runCatching { Files.readString(path, StandardCharsets.UTF_8) }.getOrNull() ?: return false
+    tab.editorState.load(text)
+    tab.lastSaved = text
+    tab.diskStamp = stamp
+    tab.externalConflict = false
+    tab.saveFailed = false
+    return true
+}
+
+/**
+ * Confere alteração externa: aba sem edições pendentes é recarregada (devolve `true`);
+ * com edições pendentes, fica em [DesktopTab.externalConflict].
+ */
+fun checkExternalChange(tab: DesktopTab, finalNewline: Boolean = false): Boolean {
+    val path = tab.file ?: return false
+    if (!changedOnDisk(tab, path, finalNewline)) {
+        tab.externalConflict = false
+        return false
+    }
+    if (tab.editorState.text() == tab.lastSaved) return reloadFromDisk(tab)
+    tab.externalConflict = true
+    return false
 }
 
 /**
  * Grava o texto atual de [tab] em UTF-8 de forma atômica somente se diferir de [DesktopTab.lastSaved].
  * Devolve `true` quando escreveu em disco; marca [DesktopTab.saveFailed] em erro de E/S.
+ * Se o arquivo mudou por fora, não grava e marca [DesktopTab.externalConflict]; [overwrite] grava assim mesmo.
  * Com [finalNewline] ("Inserir nova linha no final ao salvar"), o disco recebe [ensureFinalNewline];
  * [DesktopTab.lastSaved] guarda o texto do editor para não regravar a cada autosave.
  */
-fun saveTabIfChanged(tab: DesktopTab, finalNewline: Boolean = false): Boolean {
+fun saveTabIfChanged(tab: DesktopTab, finalNewline: Boolean = false, overwrite: Boolean = false): Boolean {
     val path = tab.file ?: run {
         tab.saveFailed = false
         return false
     }
     val current = tab.editorState.text()
-    if (current == tab.lastSaved) {
+    if (current == tab.lastSaved && !overwrite) {
         tab.saveFailed = false
+        return false
+    }
+    if (!overwrite && changedOnDisk(tab, path, finalNewline)) {
+        tab.externalConflict = true
         return false
     }
     return try {
         writeTextAtomic(path, if (finalNewline) ensureFinalNewline(current) else current)
         tab.lastSaved = current
+        tab.diskStamp = diskStampOf(path)
+        tab.externalConflict = false
         tab.saveFailed = false
         true
     } catch (_: Exception) {
@@ -151,6 +220,8 @@ class DesktopTabManager {
             activeTabId = existing.id
             return existing
         }
+        // Carimbo antes da leitura: mudança durante a leitura ainda é detectada.
+        val stamp = diskStampOf(normalized)
         val text = try {
             Files.readString(normalized, StandardCharsets.UTF_8)
         } catch (_: Exception) {
@@ -163,6 +234,7 @@ class DesktopTabManager {
             editorState = EditorState(text),
             lastSaved = text,
         )
+        tab.diskStamp = stamp
         tabs = tabs + tab
         activeTabId = tab.id
         return tab
@@ -197,7 +269,7 @@ class DesktopTabManager {
         val tab = tabs[index]
         if (tab.file != null) {
             saveTabIfChanged(tab, insertFinalNewline)
-            if (tab.saveFailed) return false
+            if (tab.saveFailed || tab.externalConflict) return false
         }
         val remaining = tabs.filterNot { it.id == id }
         if (remaining.isEmpty()) {
@@ -221,6 +293,8 @@ class DesktopTabManager {
             tab.file = normalized
             tab.title = normalized.fileName?.toString() ?: normalized.toString()
             tab.lastSaved = current
+            tab.diskStamp = diskStampOf(normalized)
+            tab.externalConflict = false
             tab.saveFailed = false
             true
         } catch (_: Exception) {
@@ -233,7 +307,7 @@ class DesktopTabManager {
         for (tab in tabs) {
             if (tab.file != null) saveTabIfChanged(tab, insertFinalNewline)
         }
-        return tabs.none { it.saveFailed }
+        return tabs.none { it.saveFailed || it.externalConflict }
     }
 
     /**

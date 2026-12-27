@@ -1,6 +1,8 @@
 package io.github.walterfr.jotmd.desktop
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -145,6 +147,8 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import java.io.FilenameFilter
 import java.net.URI
 import java.nio.charset.StandardCharsets
@@ -260,30 +264,35 @@ private fun JotWindow(
         var initialRootDir: Path? = null
         val startupPaths = resolveStartupPaths(args)
 
-        if (startupPaths.isNotEmpty()) {
-            for (p in startupPaths) {
-                when {
-                    Files.isDirectory(p) -> if (initialRootDir == null) initialRootDir = p
-                    isMarkdownOrTextArg(p) -> mgr.openOrFocus(p)
-                    isImportableDocArg(p) -> {
-                        importDesktopFile(p)?.let { (title, md) ->
-                            val draftId = "import-${System.currentTimeMillis()}-${mgr.tabs.size}"
-                            mgr.openInitial(title, md, draftId = draftId)
-                        }
+        // Sessão primeiro, argumentos depois: o arquivo pedido fica ativo sem descartar as abas.
+        if (restoreSession) {
+            if (initialSession.prefs.restoreSession) {
+                initialRootDir = initialSession.lastRootDir?.takeIf { Files.isDirectory(it) }
+                for (p in initialSession.openFiles) {
+                    if (Files.isRegularFile(p)) {
+                        mgr.openOrFocus(p)
                     }
                 }
             }
-        } else if (restoreSession && initialSession.prefs.restoreSession) {
-            initialRootDir = initialSession.lastRootDir?.takeIf { Files.isDirectory(it) }
-            for (p in initialSession.openFiles) {
-                if (Files.isRegularFile(p)) {
-                    mgr.openOrFocus(p)
-                }
-            }
+            // Rascunhos (notas sem arquivo) voltam sempre: são o único lugar onde o texto existe.
             for (draft in configStore.drafts.loadDrafts()) {
                 mgr.openDraft(draft)
             }
         }
+        var argRootDir: Path? = null
+        for (p in startupPaths) {
+            when {
+                Files.isDirectory(p) -> if (argRootDir == null) argRootDir = p
+                isMarkdownOrTextArg(p) -> mgr.openOrFocus(p)
+                isImportableDocArg(p) -> {
+                    importDesktopFile(p)?.let { (title, md) ->
+                        val draftId = "import-${System.currentTimeMillis()}-${mgr.tabs.size}"
+                        mgr.openInitial(title, md, draftId = draftId)
+                    }
+                }
+            }
+        }
+        initialRootDir = argRootDir ?: initialRootDir
 
         if (mgr.tabs.isEmpty()) {
             mgr.newEmptyTab(title = stringsFor(prefsState.language).untitled)
@@ -393,7 +402,6 @@ private fun JotWindow(
         hasActiveTab = active != null,
         hasActiveFile = activeFavKey != null,
         isActiveFavorite = activeFavKey != null && activeFavKey in favorites,
-        hasRootDir = rootDir != null,
         sidebarOpen = sidebarOpen,
         recentFiles = recentFiles,
         pandocInfo = pandocInfo,
@@ -406,14 +414,20 @@ private fun JotWindow(
         themePreset = prefsState.themePreset,
     )
 
-    val closeWindow: () -> Unit = {
+    var closeBlocked by remember { mutableStateOf(false) }
+
+    fun closeWindow(force: Boolean = false) {
         saveTabScrollPosition(tabManager.activeTab)
-        tabManager.saveAll()
-        if (prefsState.restoreSession) {
+        val saved = tabManager.saveAll()
+        val drafted = runCatching {
             for (tab in tabManager.tabs) {
                 persistTabDraft(tab)
             }
             configStore.drafts.pruneOldDrafts()
+        }.isSuccess
+        if (!force && !(saved && drafted)) {
+            closeBlocked = true
+            return
         }
         persistSessionSnapshot()
         onClose()
@@ -440,7 +454,7 @@ private fun JotWindow(
     }
 
     Window(
-        onCloseRequest = closeWindow,
+        onCloseRequest = { closeWindow() },
         title = "JotMD — $dirtyMark${active?.title ?: strings.untitled}",
         icon = remember { loadWindowIcon() },
         state = windowState,
@@ -460,7 +474,12 @@ private fun JotWindow(
                     onNewWindow()
                     true
                 }
-                else -> shortcutAction(shortcut)
+                else -> if (closeBlocked && shortcut == DesktopShortcut.ESCAPE) {
+                    closeBlocked = false
+                    true
+                } else {
+                    shortcutAction(shortcut)
+                }
             }
         },
     ) {
@@ -508,6 +527,14 @@ private fun JotWindow(
                         null
                     },
                 )
+                if (closeBlocked) {
+                    ConfirmModal(
+                        title = "JotMD",
+                        message = strings.saveFailedOnClose,
+                        actions = listOf(strings.closeAnyway to { closeWindow(force = true) }),
+                        onDismiss = { closeBlocked = false },
+                    )
+                }
                 if (updateShown) {
                     UpdateDialog(
                         newVersion = updateRelease?.version,
@@ -671,6 +698,8 @@ private fun DesktopShell(
     var menuCopySource by remember { mutableStateOf("") }
     var menuAnchorBlock by remember { mutableStateOf<BlockId?>(null) }
     var menuAnchorSelection by remember { mutableStateOf<TextRange?>(null) }
+    var pendingCloseId by remember { mutableStateOf<Long?>(null) }
+    var showNeedFolder by remember { mutableStateOf(false) }
 
     val activeTab = tabManager.activeTab
     var lastActiveTab by remember { mutableStateOf<DesktopTab?>(null) }
@@ -691,6 +720,10 @@ private fun DesktopShell(
             onSaveScrollPosition(prev)
         }
         lastActiveTab = activeTab
+        if (activeTab != null && checkExternalChange(activeTab, tabManager.insertFinalNewline)) {
+            notice = s.externalReloaded
+            noticeIsError = false
+        }
     }
     val invalidRegex = findRegex && findQuery.isNotEmpty() && !isValidSearchRegex(findQuery)
     val docMatches = remember(
@@ -767,46 +800,78 @@ private fun DesktopShell(
         }
     }
 
-    fun triggerSave(saveAs: Boolean = false) {
-        val tab = tabManager.activeTab ?: return
-        if (tab.file != null && !saveAs) {
-            onLaunch {
-                val wrote = withContext(Dispatchers.IO) { saveTabIfChanged(tab, tabManager.insertFinalNewline) }
-                if (wrote) refreshNonce++
-                if (tab.saveFailed) showNotice(s.saveError, isError = true) else showNotice(null)
+    /** `true` só se o usuário escolheu um arquivo e a gravação deu certo. */
+    suspend fun saveTabWithDialog(tab: DesktopTab): Boolean {
+        val chosen = pickMarkdownFile(ownerWindow, FileDialog.SAVE, rootDir, s, tab.title)
+            ?: return false
+        val oldDraftId = tab.draftId
+        val ok = withContext(Dispatchers.IO) {
+            val saved = tabManager.saveTabAs(tab, chosen)
+            if (saved && oldDraftId != null) {
+                configStore.drafts.deleteDraft(oldDraftId)
+                tab.draftId = null
             }
+            saved
+        }
+        if (ok) {
+            refreshNonce++
+            onFileOpened(chosen)
+            showNotice(null)
+            withContext(Dispatchers.IO) { onPersistSession() }
         } else {
-            onLaunch {
-                val chosen = pickMarkdownFile(ownerWindow, FileDialog.SAVE, rootDir, s, tab.title)
-                    ?: return@onLaunch
-                val oldDraftId = tab.draftId
-                val ok = withContext(Dispatchers.IO) {
-                    val saved = tabManager.saveTabAs(tab, chosen)
-                    if (saved && oldDraftId != null) {
-                        configStore.drafts.deleteDraft(oldDraftId)
-                        tab.draftId = null
-                    }
-                    saved
-                }
-                if (ok) {
-                    refreshNonce++
-                    onFileOpened(chosen)
-                    showNotice(null)
-                    withContext(Dispatchers.IO) { onPersistSession() }
-                } else {
-                    showNotice(s.saveError, isError = true)
-                }
+            showNotice(s.saveError, isError = true)
+        }
+        return ok
+    }
+
+    fun saveTabNow(tab: DesktopTab, overwrite: Boolean = false) {
+        onLaunch {
+            val wrote = withContext(Dispatchers.IO) {
+                saveTabIfChanged(tab, tabManager.insertFinalNewline, overwrite)
+            }
+            if (wrote) refreshNonce++
+            when {
+                tab.saveFailed -> showNotice(s.saveError, isError = true)
+                tab.externalConflict -> showNotice(s.externalChangeMessage, isError = true)
+                else -> showNotice(null)
             }
         }
     }
 
-    fun jumpToMatch(targetIndex: Int) {
+    fun triggerSave(saveAs: Boolean = false) {
+        val tab = tabManager.activeTab ?: return
+        if (tab.file != null && !saveAs) {
+            saveTabNow(tab)
+        } else {
+            onLaunch { saveTabWithDialog(tab) }
+        }
+    }
+
+    fun syncWithDisk() {
+        var reloaded = false
+        for (tab in tabManager.tabs) {
+            if (checkExternalChange(tab, tabManager.insertFinalNewline)) reloaded = true
+        }
+        if (reloaded) showNotice(s.externalReloaded)
+    }
+
+    val latestSync = rememberUpdatedState<() -> Unit> { syncWithDisk() }
+    DisposableEffect(ownerWindow) {
+        val listener = object : WindowAdapter() {
+            override fun windowGainedFocus(e: WindowEvent?) = latestSync.value()
+        }
+        ownerWindow.addWindowFocusListener(listener)
+        onDispose { ownerWindow.removeWindowFocusListener(listener) }
+    }
+
+    fun jumpToMatch(targetIndex: Int, focusEditor: Boolean = true) {
         val tab = tabManager.activeTab ?: return
         if (docMatches.isEmpty()) return
         val wrapped = ((targetIndex % docMatches.size) + docMatches.size) % docMatches.size
         matchCursor = wrapped
         val match = docMatches[wrapped]
-        tab.editorState.focusMatch(match.blockIndex, match.rangeInBlock)
+        // Via Enter o editor não é focado: o próximo Enter continua no campo, não no texto.
+        if (focusEditor) tab.editorState.focusMatch(match.blockIndex, match.rangeInBlock)
         onLaunch { listStates[tab.id]?.animateScrollToItem(match.blockIndex) }
     }
 
@@ -953,9 +1018,7 @@ private fun DesktopShell(
                 val draftId = "import-${System.currentTimeMillis()}-${tabManager.tabs.size}"
                 val newTab = tabManager.openInitial(title, md, draftId = draftId)
                 newTab.editorState.applyPreferences(prefs)
-                if (prefs.restoreSession) {
-                    withContext(Dispatchers.IO) { onPersistDraft(newTab) }
-                }
+                withContext(Dispatchers.IO) { onPersistDraft(newTab) }
                 showNotice("${s.importedNotice}: $title")
             }
         }
@@ -1021,7 +1084,7 @@ private fun DesktopShell(
 
     fun triggerDailyNote() {
         val dir = rootDir ?: run {
-            showNotice(s.openFolderHint, isError = true)
+            showNeedFolder = true
             return
         }
         onLaunch {
@@ -1039,7 +1102,7 @@ private fun DesktopShell(
 
     fun triggerOpenTemplates() {
         val dir = rootDir ?: run {
-            showNotice(s.openFolderHint, isError = true)
+            showNeedFolder = true
             return
         }
         onLaunch {
@@ -1062,9 +1125,7 @@ private fun DesktopShell(
             val expanded = expandTemplate(content, title = title)
             val newTab = tabManager.openInitial(title = title, content = expanded)
             newTab.editorState.applyPreferences(prefs)
-            if (prefs.restoreSession) {
-                withContext(Dispatchers.IO) { onPersistDraft(newTab) }
-            }
+            withContext(Dispatchers.IO) { onPersistDraft(newTab) }
             showTemplatesModal = false
             showNotice(null)
         }
@@ -1105,7 +1166,7 @@ private fun DesktopShell(
         }
     }
 
-    fun closeTab(id: Long) {
+    fun discardAndCloseTab(id: Long) {
         val closing = tabManager.tabs.firstOrNull { it.id == id }
         val closingDraftId = closing?.draftId
         val closingFile = closing?.file
@@ -1125,8 +1186,21 @@ private fun DesktopShell(
                 }
             }
             onLaunch { withContext(Dispatchers.IO) { onPersistSession() } }
+        } else if (closing?.externalConflict == true) {
+            tabManager.select(id)
+            showNotice(s.externalChangeMessage, isError = true)
         } else {
             showNotice(s.saveError, isError = true)
+        }
+    }
+
+    fun closeTab(id: Long) {
+        val tab = tabManager.tabs.firstOrNull { it.id == id } ?: return
+        if (tab.file == null && tab.editorState.text().isNotBlank()) {
+            tabManager.select(id)
+            pendingCloseId = id
+        } else {
+            discardAndCloseTab(id)
         }
     }
 
@@ -1154,6 +1228,14 @@ private fun DesktopShell(
 
     fun dismissTopmost(): Boolean =
         when {
+            pendingCloseId != null -> {
+                pendingCloseId = null
+                true
+            }
+            showNeedFolder -> {
+                showNeedFolder = false
+                true
+            }
             showAboutModal -> {
                 showAboutModal = false
                 true
@@ -1327,7 +1409,7 @@ private fun DesktopShell(
         if (tab.file != null) {
             val wrote = withContext(Dispatchers.IO) { saveTabIfChanged(tab, tabManager.insertFinalNewline) }
             if (wrote) refreshNonce++
-        } else if (prefs.restoreSession) {
+        } else {
             withContext(Dispatchers.IO) { onPersistDraft(tab) }
         }
     }
@@ -1485,6 +1567,9 @@ private fun DesktopShell(
                         },
                         onPrev = { jumpToMatch(matchCursor - 1) },
                         onNext = { jumpToMatch(matchCursor + 1) },
+                        onEnter = { backwards ->
+                            jumpToMatch(matchCursor + if (backwards) -1 else 1, focusEditor = false)
+                        },
                         onReplaceCurrent = {
                             val match = docMatches.getOrNull(matchCursor)
                             if (match != null && activeTab.editorState.replaceMatch(match, replaceQuery)) {
@@ -1509,6 +1594,34 @@ private fun DesktopShell(
                         },
                         onClose = { showFindBar = false },
                     )
+                    HorizontalDivider(color = MdTokens.tableBorder)
+                }
+
+                val inConflict = activeTab?.externalConflict == true
+                LaunchedEffect(inConflict) {
+                    // O banner substitui o "recarregado" antigo do rodapé.
+                    if (inConflict && notice == s.externalReloaded) showNotice(null)
+                }
+                if (inConflict && activeTab != null) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(MdTokens.fenceBackground)
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = s.externalChangeMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            if (reloadFromDisk(activeTab)) showNotice(null) else showNotice(s.saveError, isError = true)
+                        }) { Text(s.reload) }
+                        TextButton(onClick = { saveTabNow(activeTab, overwrite = true) }) { Text(s.overwrite) }
+                    }
                     HorizontalDivider(color = MdTokens.tableBorder)
                 }
 
@@ -1612,6 +1725,45 @@ private fun DesktopShell(
                     showQuickOpen = false
                 },
                 onDismiss = { showQuickOpen = false },
+                onPickFolder = if (rootDir == null) {
+                    {
+                        showQuickOpen = false
+                        triggerOpenFolder()
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+        pendingCloseId?.let { id ->
+            val tab = tabManager.tabs.firstOrNull { it.id == id } ?: return@let
+            ConfirmModal(
+                title = s.unsavedNoteTitle,
+                message = s.unsavedNoteMessage,
+                actions = listOf(
+                    s.discard to {
+                        pendingCloseId = null
+                        discardAndCloseTab(id)
+                    },
+                    s.save to {
+                        pendingCloseId = null
+                        onLaunch { if (saveTabWithDialog(tab)) discardAndCloseTab(id) }
+                    },
+                ),
+                onDismiss = { pendingCloseId = null },
+            )
+        }
+        if (showNeedFolder) {
+            ConfirmModal(
+                title = s.openFolder,
+                message = s.needFolderHint,
+                actions = listOf(
+                    s.chooseFolder to {
+                        showNeedFolder = false
+                        triggerOpenFolder()
+                    },
+                ),
+                onDismiss = { showNeedFolder = false },
             )
         }
         if (showTemplatesModal) {
@@ -2214,6 +2366,7 @@ private fun DesktopNoteFindBar(
     onToggleRegex: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
+    onEnter: (backwards: Boolean) -> Unit,
     onReplaceCurrent: () -> Unit,
     onReplaceAll: () -> Unit,
     onClose: () -> Unit,
@@ -2246,34 +2399,132 @@ private fun DesktopNoteFindBar(
                 placeholder = { Text(s.findInNote) },
                 isError = regexError,
                 singleLine = true,
-                modifier = Modifier.weight(1f).focusRequester(findFocus),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(findFocus)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        ) {
+                            onEnter(event.isShiftPressed)
+                            true
+                        } else {
+                            false
+                        }
+                    },
             )
-            DesktopFindOptionChip(label = "Aa", active = caseSensitive, onClick = onToggleCaseSensitive)
-            DesktopFindOptionChip(label = "[ab]", active = wholeWord, onClick = onToggleWholeWord)
-            DesktopFindOptionChip(label = ".*", active = regex, onClick = onToggleRegex)
+            WithTooltip(s.matchCase) {
+                DesktopFindOptionChip(label = "Aa", active = caseSensitive, onClick = onToggleCaseSensitive)
+            }
+            WithTooltip(s.wholeWord) {
+                DesktopFindOptionChip(label = "[ab]", active = wholeWord, onClick = onToggleWholeWord)
+            }
+            WithTooltip(s.useRegex) {
+                DesktopFindOptionChip(label = ".*", active = regex, onClick = onToggleRegex)
+            }
             if (regexError) {
                 Text(s.invalidRegex, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             } else {
                 Text(counter, style = MaterialTheme.typography.bodySmall, color = MdTokens.muted)
             }
-            TextButton(onClick = onPrev, enabled = matchCount > 0) { Text("↑") }
-            TextButton(onClick = onNext, enabled = matchCount > 0) { Text("↓") }
+            WithTooltip(s.findPrevious) {
+                TextButton(onClick = onPrev, enabled = matchCount > 0) { Text("↑") }
+            }
+            WithTooltip(s.findNext) {
+                TextButton(onClick = onNext, enabled = matchCount > 0) { Text("↓") }
+            }
             TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("×") }
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        if (focusReplace) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = replaceQuery,
+                    onValueChange = onReplaceChange,
+                    placeholder = { Text(s.replaceWith) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).focusRequester(replaceFocus),
+                )
+                TextButton(onClick = onReplaceCurrent, enabled = matchCount > 0) { Text(s.replace) }
+                TextButton(onClick = onReplaceAll, enabled = findQuery.isNotEmpty() && !regexError) { Text(s.replaceAll) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WithTooltip(text: String, content: @Composable () -> Unit) {
+    TooltipArea(
+        tooltip = {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = MdTokens.fenceBackground,
+                border = BorderStroke(1.dp, MdTokens.tableBorder),
+                shadowElevation = 4.dp,
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MdTokens.text,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        },
+        content = content,
+    )
+}
+
+/** Diálogo de confirmação no estilo dos demais; "Cancelar" e o clique fora chamam [onDismiss]. */
+@Composable
+private fun ConfirmModal(
+    title: String,
+    message: String,
+    actions: List<Pair<String, () -> Unit>>,
+    onDismiss: () -> Unit,
+) {
+    val s = LocalJotStrings.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.25f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier
+                .width(420.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            shape = RoundedCornerShape(8.dp),
+            color = MdTokens.fenceBackground,
+            border = BorderStroke(1.dp, MdTokens.tableBorder),
+            shadowElevation = 12.dp,
         ) {
-            OutlinedTextField(
-                value = replaceQuery,
-                onValueChange = onReplaceChange,
-                placeholder = { Text(s.replaceWith) },
-                singleLine = true,
-                modifier = Modifier.weight(1f).focusRequester(replaceFocus),
-            )
-            TextButton(onClick = onReplaceCurrent, enabled = matchCount > 0) { Text(s.replace) }
-            TextButton(onClick = onReplaceAll, enabled = findQuery.isNotEmpty() && !regexError) { Text(s.replaceAll) }
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = MdTokens.text)
+                Text(message, style = MaterialTheme.typography.bodyMedium, color = MdTokens.text)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text(s.cancel) }
+                    for ((label, onClick) in actions) {
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(onClick = onClick) { Text(label) }
+                    }
+                }
+            }
         }
     }
 }
@@ -3184,6 +3435,7 @@ private fun QuickOpenModal(
     openTabs: List<DesktopTab>,
     onSelect: (QuickOpenItem) -> Unit,
     onDismiss: () -> Unit,
+    onPickFolder: (() -> Unit)?,
 ) {
     val s = LocalJotStrings.current
     val focusRequester = remember { FocusRequester() }
@@ -3243,6 +3495,21 @@ private fun QuickOpenModal(
                 )
                 Spacer(Modifier.height(6.dp))
                 HorizontalDivider(color = MdTokens.tableBorder)
+                if (onPickFolder != null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = s.needFolderHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MdTokens.muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onPickFolder) { Text(s.openFolder) }
+                    }
+                    HorizontalDivider(color = MdTokens.tableBorder)
+                }
                 if (items.isEmpty()) {
                     Text(
                         text = s.quickOpenNothingFound,

@@ -3,7 +3,12 @@ package io.github.walterfr.jotmd.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
@@ -24,6 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.remember
@@ -35,7 +42,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -53,6 +66,7 @@ import io.github.walterfr.jotmd.core.isTocMarker
 import io.github.walterfr.jotmd.core.parseFootnoteDefinition
 import io.github.walterfr.jotmd.core.renderLatexToUnicode
 import io.github.walterfr.jotmd.editor.ops.highlightCode
+import io.github.walterfr.jotmd.editor.ops.renderedToSourceOffset
 
 /**
  * Um bloco renderizado, sem edição. F1 do roadmap.
@@ -83,6 +97,7 @@ fun BlockRenderer(
     onCopyCode: ((String) -> Unit)? = null,
     onOpenImageLightbox: ((ImageRef) -> Unit)? = null,
     isReadMode: Boolean = false,
+    keepTableControls: Boolean = false,
 ) {
     when (block.type) {
         BlockType.HEADING -> HeadingBlock(
@@ -125,6 +140,7 @@ fun BlockRenderer(
             onRemoveColumn = onTableRemoveColumn,
             onMoveColumn = onTableMoveColumn,
             onCycleAlign = onTableCycleAlign,
+            keepControls = keepTableControls,
             refs = refs,
             searchQuery = searchQuery,
             searchCaseSensitive = searchCaseSensitive,
@@ -370,7 +386,7 @@ private fun ParagraphBlock(
         searchRegex,
         activeSearchRange,
     )
-    BasicText(text, modifier.fillMaxWidth(), style = bodyStyle)
+    SourceText(text, source, modifier.fillMaxWidth())
 }
 
 @Composable
@@ -397,8 +413,9 @@ private fun HeadingBlock(
     val scale = MdTokens.headingScale[level - 1]
 
     Column(modifier.fillMaxWidth()) {
-        BasicText(
+        SourceText(
             text,
+            source,
             style = bodyStyle.copy(
                 fontSize = MdTokens.base * scale,
                 lineHeight = MdTokens.base * scale * MdTokens.headingLineHeight[level - 1],
@@ -461,7 +478,8 @@ private fun QuoteBlock(
                         searchRegex,
                         activeSearchRange = null,
                     )
-                    BasicText(body, style = bodyStyle)
+                    // O corpo começa depois de `[!TIPO]`; os `>` são pulados pelo mapeamento.
+                    SourceText(body, source, from = source.indexOf(']') + 1)
                 }
             }
         } else {
@@ -474,8 +492,9 @@ private fun QuoteBlock(
                 searchRegex,
                 activeSearchRange,
             )
-            BasicText(
+            SourceText(
                 text,
+                source,
                 Modifier.padding(horizontal = MdTokens.quotePadding),
                 style = bodyStyle.copy(color = MdTokens.muted),
             )
@@ -573,7 +592,12 @@ private fun ListBlock(
                 } else {
                     BasicText(AnnotatedString(label), tap, style = bodyStyle)
                 }
-                BasicText(row.content, style = bodyStyle)
+                val start = row.sourceStart
+                if (start != null) {
+                    SourceText(row.content, source, Modifier.weight(1f), from = start)
+                } else {
+                    BasicText(row.content, style = bodyStyle)
+                }
             }
         }
     }
@@ -645,6 +669,7 @@ private fun TableBlock(
     onRemoveColumn: (() -> Unit)? = null,
     onMoveColumn: ((Int) -> Unit)? = null,
     onCycleAlign: ((Int) -> Unit)? = null,
+    keepControls: Boolean = false,
     refs: DocRefs = DocRefs.EMPTY,
     searchQuery: String = "",
     searchCaseSensitive: Boolean = false,
@@ -740,29 +765,57 @@ private fun TableBlock(
         return
     }
 
-    Column(modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (onAddRow != null) TableEditButton("+Lin", onAddRow)
-            if (onRemoveRow != null) TableEditButton("-Lin", onRemoveRow)
-            if (onMoveRow != null) {
-                TableEditButton("↑Lin") { onMoveRow(-1) }
-                TableEditButton("↓Lin") { onMoveRow(1) }
-            }
-            if (onAddColumn != null) TableEditButton("+Col", onAddColumn)
-            if (onRemoveColumn != null) TableEditButton("-Col", onRemoveColumn)
-            if (onMoveColumn != null) {
-                TableEditButton("←Col") { onMoveColumn(-1) }
-                TableEditButton("→Col") { onMoveColumn(1) }
-            }
-            if (onCycleAlign != null) TableEditButton("Alinhar") { onCycleAlign(0) }
-        }
+    // Controles só com o ponteiro sobre a tabela ou se ela foi a última focada. Ficam
+    // abaixo para o hover não empurrar a tabela debaixo do ponteiro.
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Column(modifier.fillMaxWidth().hoverable(hover)) {
         content(Modifier)
+        if (hovered || keepControls) {
+            TableControls(
+                onAddRow = onAddRow,
+                onRemoveRow = onRemoveRow,
+                onMoveRow = onMoveRow,
+                onAddColumn = onAddColumn,
+                onRemoveColumn = onRemoveColumn,
+                onMoveColumn = onMoveColumn,
+                onCycleAlign = onCycleAlign,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TableControls(
+    onAddRow: (() -> Unit)?,
+    onRemoveRow: (() -> Unit)?,
+    onMoveRow: ((Int) -> Unit)?,
+    onAddColumn: (() -> Unit)?,
+    onRemoveColumn: (() -> Unit)?,
+    onMoveColumn: ((Int) -> Unit)?,
+    onCycleAlign: ((Int) -> Unit)?,
+) {
+    val strings = LocalJotStrings.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(top = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (onAddRow != null) TableEditButton(strings.tableAddRow, onAddRow)
+        if (onRemoveRow != null) TableEditButton(strings.tableRemoveRow, onRemoveRow)
+        if (onMoveRow != null) {
+            TableEditButton(strings.tableMoveRowUp) { onMoveRow(-1) }
+            TableEditButton(strings.tableMoveRowDown) { onMoveRow(1) }
+        }
+        if (onAddColumn != null) TableEditButton(strings.tableAddColumn, onAddColumn)
+        if (onRemoveColumn != null) TableEditButton(strings.tableRemoveColumn, onRemoveColumn)
+        if (onMoveColumn != null) {
+            TableEditButton(strings.tableMoveColumnLeft) { onMoveColumn(-1) }
+            TableEditButton(strings.tableMoveColumnRight) { onMoveColumn(1) }
+        }
+        if (onCycleAlign != null) TableEditButton(strings.tableAlign) { onCycleAlign(0) }
     }
 }
 
@@ -770,18 +823,72 @@ private fun TableBlock(
 private fun TableEditButton(label: String, onClick: () -> Unit) {
     val currentOnClick = rememberUpdatedState(onClick)
     val shape = RoundedCornerShape(MdTokens.cornerRadius)
+    // Alvo de 40dp em volta do mesmo chip; pointerInput preserva o foco (Armadilha 5).
+    Box(
+        Modifier
+            .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = label
+                onClick(action = {
+                    currentOnClick.value()
+                    true
+                })
+            }
+            .pointerInput(Unit) { detectTapGestures(onTap = { currentOnClick.value() }) },
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = AnnotatedString(label),
+            modifier = Modifier
+                .background(MdTokens.fenceBackground, shape)
+                .border(1.dp, MdTokens.codeBorder, shape)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            style = bodyStyle.copy(
+                fontSize = MdTokens.base * 0.8f,
+                color = MdTokens.muted,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
+    }
+}
+
+/** Recebe a posição, no markdown cru do bloco, do último toque em texto renderizado. */
+internal val LocalSourceTap = staticCompositionLocalOf<((Int) -> Unit)?> { null }
+
+/**
+ * [BasicText] que informa em [LocalSourceTap] onde o toque caiu no fonte. Só observa o
+ * toque, sem consumir: links, `clickable` do bloco e rolagem seguem como antes.
+ * [from] = início, em [source], do trecho que [text] renderiza.
+ */
+@Composable
+internal fun SourceText(
+    text: AnnotatedString,
+    source: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = bodyStyle,
+    from: Int = 0,
+    softWrap: Boolean = true,
+) {
+    val onTap = rememberUpdatedState(LocalSourceTap.current)
+    val args = rememberUpdatedState(Triple(text.text, source, from))
+    val layout = remember { arrayOfNulls<TextLayoutResult>(1) }
     BasicText(
-        text = AnnotatedString(label),
-        modifier = Modifier
-            .background(MdTokens.fenceBackground, shape)
-            .border(1.dp, MdTokens.codeBorder, shape)
-            .pointerInput(Unit) { detectTapGestures(onTap = { currentOnClick.value() }) }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        style = bodyStyle.copy(
-            fontSize = MdTokens.base * 0.8f,
-            color = MdTokens.muted,
-            fontWeight = FontWeight.Medium,
-        ),
+        text = text,
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val report = onTap.value ?: return@awaitEachGesture
+                val result = layout[0] ?: return@awaitEachGesture
+                val (rendered, src, start) = args.value
+                val base = start.coerceIn(0, src.length)
+                val offset = result.getOffsetForPosition(down.position)
+                report(base + renderedToSourceOffset(rendered, src.substring(base), offset))
+            }
+        },
+        style = style,
+        softWrap = softWrap,
+        onTextLayout = { layout[0] = it },
     )
 }
 
@@ -947,9 +1054,11 @@ private fun CodeBlock(
                 }
                 Spacer(Modifier.height(4.dp))
             }
-            BasicText(
+            SourceText(
                 highlighted,
-                Modifier.horizontalScroll(rememberScrollState()),
+                source,
+                from = if (fenced) source.indexOf('\n') + 1 else 0,
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
                 style = bodyStyle.copy(
                     fontFamily = FontFamily.Monospace,
                     fontSize = MdTokens.base * 0.9f,

@@ -757,4 +757,38 @@ class DesktopWorkspaceTest {
         val diskHits = searchDesktopWorkspace(root, manager.tabs, "chave")
         assertEquals(listOf("disco.md"), diskHits.map { it.name })
     }
+
+    @Test
+    fun `alteracao externa nao e sobrescrita ate o overwrite`(@TempDir root: Path) {
+        val file = root.resolve("nota.md")
+        Files.writeString(file, "original")
+        val manager = DesktopTabManager()
+        val tab = assertNotNull(manager.openOrFocus(file))
+        tab.editorState.load("edicao local")
+        Files.writeString(file, "alterado por outro programa")
+
+        assertFalse(saveTabIfChanged(tab))
+        assertTrue(tab.externalConflict)
+        assertFalse(manager.saveAll())
+        assertFalse(manager.close(tab.id))
+        assertEquals("alterado por outro programa", Files.readString(file))
+
+        assertTrue(saveTabIfChanged(tab, overwrite = true))
+        assertFalse(tab.externalConflict)
+        assertEquals("edicao local", Files.readString(file))
+    }
+
+    @Test
+    fun `aba sem edicoes pendentes recarrega o arquivo alterado por fora`(@TempDir root: Path) {
+        val file = root.resolve("nota.md")
+        Files.writeString(file, "original")
+        val tab = assertNotNull(DesktopTabManager().openOrFocus(file))
+        assertFalse(checkExternalChange(tab))
+        Files.writeString(file, "alterado por outro programa")
+
+        assertTrue(checkExternalChange(tab))
+        assertEquals("alterado por outro programa", tab.editorState.text())
+        assertFalse(tab.isDirty)
+        assertFalse(tab.externalConflict)
+    }
 }

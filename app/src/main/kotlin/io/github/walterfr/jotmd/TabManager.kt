@@ -23,6 +23,8 @@ data class EditorTab(
     val session: FileSession? = null,
     val saveFailed: Boolean = false,
     val draftId: String? = null,
+    /** O arquivo mudou fora do app e há edições aqui: nada é gravado até o usuário decidir. */
+    val externalConflict: Boolean = false,
 )
 
 /**
@@ -147,6 +149,15 @@ class TabManager(
         }
     }
 
+    fun updateConflict(id: Long, conflict: Boolean) {
+        val idx = _tabs.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val current = _tabs[idx]
+        if (current.externalConflict != conflict) {
+            _tabs[idx] = current.copy(externalConflict = conflict)
+        }
+    }
+
     fun updateDraftId(id: Long, draftId: String?) {
         val idx = _tabs.indexOfFirst { it.id == id }
         if (idx < 0) return
@@ -163,6 +174,7 @@ class TabManager(
         _tabs[idx] = current.copy(
             session = session,
             title = title ?: current.title,
+            externalConflict = false,
         )
     }
 
@@ -181,6 +193,7 @@ class TabManager(
             session = session,
             saveFailed = false,
             draftId = null,
+            externalConflict = false,
         )
         _tabs[idx] = updated
         activeTabId = updated.id

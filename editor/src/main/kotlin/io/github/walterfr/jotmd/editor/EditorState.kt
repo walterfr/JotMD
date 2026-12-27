@@ -166,7 +166,12 @@ class EditorState(initialText: String = "") {
         get() = focusedIdState
         private set(value) {
             focusedIdState = if (isReadMode) null else value
+            focusedIdState?.let { lastFocusedId = it }
         }
+
+    /** Último bloco que teve foco: mantém os controles da tabela visíveis depois de sair dela. */
+    var lastFocusedId: BlockId? by mutableStateOf(null)
+        private set
     var editValue: TextFieldValue by mutableStateOf(TextFieldValue(""))
         private set
 
@@ -217,6 +222,7 @@ class EditorState(initialText: String = "") {
         ids = BlockIdSource()
         doc = parse(text, ids)
         focusedId = null
+        lastFocusedId = null // ids recomeçam do zero no documento novo
         editValue = TextFieldValue("")
         scrollRequestBlockIndex = null
         clearSearchHighlight()
@@ -224,14 +230,16 @@ class EditorState(initialText: String = "") {
         clearStaleEcho()
     }
 
-    fun focus(block: Block) {
+    /** [sourceOffset] = posição do toque no markdown cru; `null` põe o cursor no fim. */
+    fun focus(block: Block, sourceOffset: Int? = null) {
         if (isReadMode) return
         if (focusedId == block.id) {
             focusRequestNonce++
             return
         }
         focusedId = block.id
-        editValue = TextFieldValue(block.source, TextRange(block.source.length))
+        val cursor = (sourceOffset ?: block.source.length).coerceIn(0, block.source.length)
+        editValue = TextFieldValue(block.source, TextRange(cursor))
         focusRequestNonce++
         clearStaleEcho()
     }

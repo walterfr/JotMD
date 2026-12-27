@@ -52,6 +52,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -107,6 +109,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import io.github.walterfr.jotmd.core.DraftRepository
 import io.github.walterfr.jotmd.core.contentFingerprint
 import io.github.walterfr.jotmd.core.dailyNoteFilename
@@ -353,6 +356,10 @@ private fun EditorHostScreen(
     val restoredScrollTabIds = remember { mutableSetOf<Long>() }
     var showRecentDialog by remember { mutableStateOf(false) }
     var showTemplatesDialog by remember { mutableStateOf(false) }
+    var showNeedFolderDialog by remember { mutableStateOf(false) }
+    // Fechar aba sem arquivo: a que espera a resposta do diálogo e a que fecha depois do "Salvar como...".
+    var pendingCloseId by remember { mutableStateOf<Long?>(null) }
+    var closeAfterSaveId by remember { mutableStateOf<Long?>(null) }
     var isFullscreen by remember { mutableStateOf(false) }
     var insertFinalNewline by remember {
         mutableStateOf(runCatching { prefs.getBoolean(PREF_INSERT_FINAL_NEWLINE, false) }.getOrDefault(false))
@@ -454,14 +461,16 @@ private fun EditorHostScreen(
                 val saved = loadAndroidSessionTabs(prefs)
                 for (uriStr in saved.openUris) {
                     val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: continue
+                    var stamp: FileStamp? = null
                     val loaded = withContext(Dispatchers.IO) {
+                        stamp = fileStamp(context.contentResolver, uri)
                         val content = runCatching {
                             context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                         }.getOrNull() ?: return@withContext null
                         val name = displayName(context.contentResolver, uri) ?: s.untitled
                         name to content
                     } ?: continue
-                    val newSession = FileSession(context.contentResolver, uri, lastSaved = loaded.second)
+                    val newSession = FileSession(context.contentResolver, uri, loaded.second, stamp)
                     val created = tabManager.openOrFocus(
                         key = uriStr,
                         title = loaded.first,
@@ -508,12 +517,32 @@ private fun EditorHostScreen(
         }
     }
 
+    // Em conflito nada vai para o arquivo; a cópia em rascunho protege as edições se o app morrer.
+    fun onSaveResult(tabId: Long, result: Result<Boolean>, text: String) {
+        val tab = tabManager.tabs.firstOrNull { it.id == tabId } ?: return
+        if (result.exceptionOrNull() is ExternalChangeException) {
+            tabManager.updateConflict(tabId, true)
+            val draftId = tab.draftId ?: "draft-${System.currentTimeMillis()}-$tabId".also {
+                tabManager.updateDraftId(tabId, it)
+            }
+            runCatching { draftRepo.saveDraft(draftId, tab.title, text) }
+        } else if (result.getOrDefault(false)) {
+            tabManager.updateConflict(tabId, false)
+            tab.draftId?.let {
+                runCatching { draftRepo.deleteDraft(it) }
+                tabManager.updateDraftId(tabId, null)
+            }
+        }
+    }
+
     fun flushTab(tab: EditorTab): Boolean {
         val session = tab.session
         if (session != null) {
-            val result = runCatching { session.saveIfChanged(tab.editorState.text()) }
+            val current = tab.editorState.text()
+            val result = runCatching { session.saveIfChanged(current) }
             val failed = result.isFailure
             tabManager.updateSaveState(tab.id, failed)
+            onSaveResult(tab.id, result, current)
             if (result.getOrDefault(false)) {
                 maybeRefreshWidgetsForUri(session.uri)
             }
@@ -539,7 +568,10 @@ private fun EditorHostScreen(
         if (session != null) {
             val result = runCatching { withContext(Dispatchers.IO) { session.saveIfChanged(text) } }
             val failed = result.isFailure
-            withContext(Dispatchers.Main.immediate) { tabManager.updateSaveState(tab.id, failed) }
+            withContext(Dispatchers.Main.immediate) {
+                tabManager.updateSaveState(tab.id, failed)
+                onSaveResult(tab.id, result, text)
+            }
             if (result.getOrDefault(false)) {
                 maybeRefreshWidgetsForUri(session.uri)
             }
@@ -567,6 +599,7 @@ private fun EditorHostScreen(
             val result = runCatching { withContext(Dispatchers.IO) { session.saveIfChanged(text) } }
             val failed = result.isFailure
             tabManager.updateSaveState(activeTab.id, failed)
+            onSaveResult(activeTab.id, result, text)
             if (result.getOrDefault(false)) {
                 maybeRefreshWidgetsForUri(session.uri)
             }
@@ -627,6 +660,69 @@ private fun EditorHostScreen(
     }
 
     val scope = rememberCoroutineScope()
+
+    fun clearConflict(tabId: Long) {
+        tabManager.updateConflict(tabId, false)
+        tabManager.updateSaveState(tabId, false)
+        val draftId = tabManager.tabs.firstOrNull { it.id == tabId }?.draftId ?: return
+        runCatching { draftRepo.deleteDraft(draftId) }
+        tabManager.updateDraftId(tabId, null)
+    }
+
+    fun loadFromDisk(tab: EditorTab, session: FileSession, disk: DiskSnapshot) {
+        session.accept(disk)
+        tab.editorState.load(disk.text)
+        clearConflict(tab.id)
+    }
+
+    fun reloadTab(tab: EditorTab) {
+        val session = tab.session ?: return
+        scope.launch {
+            val disk = withContext(Dispatchers.IO) { session.readDisk() }
+            if (disk == null) notice = s.importError else loadFromDisk(tab, session, disk)
+        }
+    }
+
+    fun overwriteTab(tab: EditorTab) {
+        val session = tab.session ?: return
+        val text = tab.editorState.text()
+        scope.launch {
+            val ok = runCatching {
+                withContext(Dispatchers.IO) { session.saveIfChanged(text, force = true) }
+            }.isSuccess
+            if (ok) {
+                clearConflict(tab.id)
+                maybeRefreshWidgetsForUri(session.uri)
+            } else {
+                notice = s.saveError
+            }
+        }
+    }
+
+    // Voltando ao app: aba sem edições recarrega o que mudou fora; com edições, vira conflito.
+    val checkExternalChanges = rememberUpdatedState<() -> Unit> {
+        scope.launch {
+            for (tab in tabManager.tabs.toList()) {
+                val session = tab.session ?: continue
+                val disk = withContext(Dispatchers.IO) { session.externalChange() } ?: continue
+                val current = tabManager.tabs.firstOrNull { it.id == tab.id && it.session === session } ?: continue
+                val text = current.editorState.text()
+                if (session.isSaved(text)) {
+                    loadFromDisk(current, session, disk)
+                    notice = s.externalReloaded
+                } else {
+                    onSaveResult(current.id, Result.failure(ExternalChangeException()), text)
+                }
+            }
+        }
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) checkExternalChanges.value()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
 
     // OTA (só no APK do GitHub, build type `github`): checa ao iniciar e pelo Sobre.
     var updateShown by remember { mutableStateOf(false) }
@@ -725,12 +821,14 @@ private fun EditorHostScreen(
         onDispose { state.clearSearchHighlight() }
     }
 
-    fun jumpToMatch(targetIndex: Int) {
+    // [focusEditor] falso (Enter no campo de busca): só destaca e rola; focar o bloco roubaria o
+    // foco do campo, e o Enter seguinte cairia no texto, substituindo a ocorrência selecionada.
+    fun jumpToMatch(targetIndex: Int, focusEditor: Boolean = true) {
         if (docMatches.isEmpty()) return
         val wrapped = ((targetIndex % docMatches.size) + docMatches.size) % docMatches.size
         matchCursor = wrapped
         val match = docMatches[wrapped]
-        activeTab.editorState.focusMatch(match.blockIndex, match.rangeInBlock)
+        if (focusEditor) activeTab.editorState.focusMatch(match.blockIndex, match.rangeInBlock)
         scope.launch { listStates[activeTab.id]?.animateScrollToItem(match.blockIndex) }
     }
 
@@ -812,7 +910,9 @@ private fun EditorHostScreen(
             return
         }
         scope.launch {
+            var stamp: FileStamp? = null
             val loaded = withContext(Dispatchers.IO) {
+                stamp = fileStamp(context.contentResolver, uri)
                 val content = runCatching {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 }.getOrNull() ?: return@withContext null
@@ -832,7 +932,7 @@ private fun EditorHostScreen(
             saveScrollPositions(prefs, scrollStore)
             // Não troca de arquivo se o anterior não gravou — senão o erro some da vista.
             if (!flushTab(current)) return@launch
-            val newSession = FileSession(context.contentResolver, uri, lastSaved = text)
+            val newSession = FileSession(context.contentResolver, uri, text, stamp)
             val created = tabManager.openOrFocus(key, name, text, newSession, replaceInitialBlank = true)
             created.editorState.applyPreferences(prefsState)
             rememberRecent(key, name)
@@ -1013,7 +1113,10 @@ private fun EditorHostScreen(
     val saveAsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/markdown"),
     ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            closeAfterSaveId = null
+            return@rememberLauncherForActivityResult
+        }
         val targetTab = tabManager.activeTab
         val text = targetTab.editorState.text()
         val oldDraftId = targetTab.draftId
@@ -1037,6 +1140,7 @@ private fun EditorHostScreen(
                 }
             }
             result.onFailure {
+                closeAfterSaveId = null
                 notice = s.saveError
             }.onSuccess { (session, name) ->
                 tabManager.bindFile(targetTab.id, uri.toString(), name, session)
@@ -1120,7 +1224,7 @@ private fun EditorHostScreen(
         }
     }
 
-    fun closeTab(tab: EditorTab) {
+    fun performClose(tab: EditorTab) {
         val wasActive = tab.id == tabManager.activeTab.id
         val draftToDelete = tab.draftId
         saveTabScroll(tab)
@@ -1139,6 +1243,23 @@ private fun EditorHostScreen(
             }
             if (wasActive) notice = null
         }
+    }
+
+    fun closeTab(tab: EditorTab) {
+        val current = tabManager.tabs.firstOrNull { it.id == tab.id } ?: return
+        if (current.session == null && current.editorState.text().isNotBlank()) {
+            pendingCloseId = current.id
+        } else {
+            performClose(current)
+        }
+    }
+
+    // Fecha a aba que pediu "Salvar" assim que o "Salvar como..." a vincular a um arquivo.
+    val savedToClose = tabManager.tabs.firstOrNull { it.id == closeAfterSaveId && it.session != null }
+    LaunchedEffect(savedToClose?.id) {
+        val tab = savedToClose ?: return@LaunchedEffect
+        closeAfterSaveId = null
+        closeTab(tab)
     }
 
     fun newTab() {
@@ -1174,8 +1295,7 @@ private fun EditorHostScreen(
 
     fun openOrCreateDailyNote() {
         val r = root ?: run {
-            notice = s.chooseFolder
-            pickRoot.launch(null)
+            showNeedFolderDialog = true
             return
         }
         scope.launch {
@@ -1471,7 +1591,7 @@ private fun EditorHostScreen(
                                     modifier = Modifier.padding(start = 6.dp),
                                 )
                             }
-                            notice?.let {
+                            notice?.takeIf { it != s.externalReloaded }?.let {
                                 Text(
                                     it,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1575,11 +1695,15 @@ private fun EditorHostScreen(
                                 )
                                 DropdownMenuItem(
                                     text = { Text(s.templates) },
-                                    enabled = root != null,
                                     onClick = {
                                         showMoreMenu = false
-                                        showTemplatesDialog = true
-                                        root?.let { r -> scope.launch { refreshTree(r) } }
+                                        val r = root
+                                        if (r == null) {
+                                            showNeedFolderDialog = true
+                                        } else {
+                                            showTemplatesDialog = true
+                                            scope.launch { refreshTree(r) }
+                                        }
                                     },
                                 )
                                 val activeUriStr = tabKey(activeTab)
@@ -1797,6 +1921,9 @@ private fun EditorHostScreen(
                         },
                         onPrev = { jumpToMatch(matchCursor - 1) },
                         onNext = { jumpToMatch(matchCursor + 1) },
+                        onSubmit = { backwards ->
+                            jumpToMatch(matchCursor + if (backwards) -1 else 1, focusEditor = false)
+                        },
                         onReplaceCurrent = {
                             val match = docMatches.getOrNull(matchCursor)
                             if (match != null && activeTab.editorState.replaceMatch(match, replaceQuery)) {
@@ -1830,6 +1957,17 @@ private fun EditorHostScreen(
                     onNewTab = { newTab() },
                 )
                 HorizontalDivider()
+            }
+            if (activeTab.externalConflict) {
+                ExternalFileBanner(s.externalChangeMessage) {
+                    TextButton(onClick = { reloadTab(activeTab) }) { Text(s.reload) }
+                    TextButton(onClick = { overwriteTab(activeTab) }) { Text(s.overwrite) }
+                }
+            } else if (notice == s.externalReloaded) {
+                // O aviso do cabeçalho corta em 120dp; este cabe inteiro.
+                ExternalFileBanner(s.externalReloaded) {
+                    TextButton(onClick = { notice = null }) { Text(s.close) }
+                }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 CompositionLocalProvider(LocalUriHandler provides uriHandler) {
@@ -2171,6 +2309,54 @@ private fun EditorHostScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showRecentDialog = false }) { Text(s.close) }
+            },
+        )
+    }
+
+    pendingCloseId?.let { id ->
+        val tab = tabManager.tabs.firstOrNull { it.id == id } ?: return@let
+        AlertDialog(
+            onDismissRequest = { pendingCloseId = null },
+            title = { Text(s.unsavedNoteTitle) },
+            text = { Text(s.unsavedNoteMessage) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingCloseId = null
+                        closeAfterSaveId = id
+                        selectTab(tab)
+                        launchSaveAs()
+                    },
+                ) { Text(s.save) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            pendingCloseId = null
+                            performClose(tab)
+                        },
+                    ) { Text(s.discard) }
+                    TextButton(onClick = { pendingCloseId = null }) { Text(s.cancel) }
+                }
+            },
+        )
+    }
+
+    if (showNeedFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showNeedFolderDialog = false },
+            text = { Text(s.needFolderHint) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showNeedFolderDialog = false
+                        pickRoot.launch(null)
+                    },
+                ) { Text(s.chooseFolder) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNeedFolderDialog = false }) { Text(s.cancel) }
             },
         )
     }
@@ -3237,6 +3423,19 @@ private fun ModeChip(
 }
 
 @Composable
+private fun ExternalFileBanner(message: String, actions: @Composable () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            actions()
+        }
+    }
+}
+
+@Composable
 private fun AndroidNoteFindBar(
     findQuery: String,
     replaceQuery: String,
@@ -3253,6 +3452,7 @@ private fun AndroidNoteFindBar(
     onToggleRegex: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
+    onSubmit: (backwards: Boolean) -> Unit,
     onReplaceCurrent: () -> Unit,
     onReplaceAll: () -> Unit,
     onClose: () -> Unit,
@@ -3274,7 +3474,19 @@ private fun AndroidNoteFindBar(
                     placeholder = { Text(s.findInNote) },
                     singleLine = true,
                     isError = !regexValid,
-                    modifier = Modifier.weight(1f).focusRequester(findFocus),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmit(false) }),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(findFocus)
+                        .onPreviewKeyEvent { event ->
+                            if (event.key != Key.Enter && event.key != Key.NumPadEnter) {
+                                false
+                            } else {
+                                if (event.type == KeyEventType.KeyDown) onSubmit(event.isShiftPressed)
+                                true
+                            }
+                        },
                 )
                 FindOptionChip(label = "Aa", active = caseSensitive, onClick = onToggleCaseSensitive)
                 FindOptionChip(label = "[ab]", active = wholeWord, onClick = onToggleWholeWord)
@@ -3285,8 +3497,8 @@ private fun AndroidNoteFindBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                CompactFindButton(label = "↑", enabled = matchCount > 0, onClick = onPrev)
-                CompactFindButton(label = "↓", enabled = matchCount > 0, onClick = onNext)
+                CompactFindButton(label = "↑", enabled = matchCount > 0, onClick = onPrev, description = s.findPrevious)
+                CompactFindButton(label = "↓", enabled = matchCount > 0, onClick = onNext, description = s.findNext)
                 CompactFindButton(label = "×", enabled = true, onClick = onClose)
             }
             if (!regexValid) {
@@ -3361,8 +3573,14 @@ private fun CompactFindButton(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    description: String? = null,
 ) {
     Surface(
+        modifier = if (description == null) {
+            Modifier
+        } else {
+            Modifier.semantics { contentDescription = description }
+        },
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(6.dp),

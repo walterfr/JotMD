@@ -63,6 +63,24 @@ internal fun resolveLocalImageFile(destination: String): File? {
     return if (file.isFile && file.canRead() && file.length() in 1..MAX_IMAGE_BYTES) file else null
 }
 
+/** Arquivo local que não existe (≠ remoto, bloqueado ou ilegível). Nunca toca caminho UNC. */
+internal fun isMissingImageFile(destination: String): Boolean {
+    val trimmed = destination.trim()
+    if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false
+    val file = when {
+        trimmed.startsWith("file:", ignoreCase = true) -> runCatching {
+            val uri = URI(trimmed)
+            if (uri.authority.isNullOrEmpty()) Path.of(uri).toFile() else null
+        }.getOrNull() ?: return false
+        EXPLICIT_SCHEME.containsMatchIn(trimmed) -> return false
+        else -> File(trimmed)
+    }
+    return !file.exists()
+}
+
+/** Resultado de uma tentativa; `null` no estado = ainda carregando. */
+private class Loaded(val bitmap: ImageBitmap?, val missing: Boolean)
+
 private fun decodeDesktopImage(destination: String): ImageBitmap? {
     val file = resolveLocalImageFile(destination) ?: return null
     val key = file.absolutePath to file.lastModified()
@@ -85,9 +103,14 @@ private fun decodeDesktopImage(destination: String): ImageBitmap? {
 
 @Composable
 internal fun ImagePreview(image: ImageRef, modifier: Modifier = Modifier) {
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, image.destination) {
-        value = withContext(Dispatchers.IO) { decodeDesktopImage(image.destination) }
+    val result by produceState<Loaded?>(initialValue = null, image.destination) {
+        value = withContext(Dispatchers.IO) {
+            val decoded = decodeDesktopImage(image.destination)
+            Loaded(decoded, decoded == null && isMissingImageFile(image.destination))
+        }
     }
+    val bitmap = result?.bitmap
+    val strings = LocalJotStrings.current
     Box(
         modifier
             .fillMaxWidth()
@@ -98,13 +121,19 @@ internal fun ImagePreview(image: ImageRef, modifier: Modifier = Modifier) {
         Column {
             if (bitmap != null) {
                 Image(
-                    bitmap = bitmap!!,
+                    bitmap = bitmap,
                     contentDescription = image.alt,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                 )
             } else {
                 BasicText(
-                    AnnotatedString("[imagem] ${image.alt.ifBlank { "Imagem" }}"),
+                    AnnotatedString(
+                        imageFallbackLabel(
+                            result?.let { if (it.missing) strings.imageNotFound else strings.imageLoadFailed },
+                            image.alt,
+                            strings.image,
+                        ),
+                    ),
                     style = bodyStyle.copy(fontWeight = FontWeight.Medium),
                 )
             }

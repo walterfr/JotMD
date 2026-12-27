@@ -53,7 +53,6 @@ internal data class DesktopMenuState(
     val hasActiveTab: Boolean = false,
     val hasActiveFile: Boolean = false,
     val isActiveFavorite: Boolean = false,
-    val hasRootDir: Boolean = false,
     val sidebarOpen: Boolean = false,
     val recentFiles: List<Path> = emptyList(),
     val pandocInfo: PandocInfo? = null,
@@ -292,12 +291,12 @@ internal fun DesktopTopMenuBar(
                     onDismiss = ::closeAllMenus,
                 ) {
                     with(menuScope) {
-                        Action(s.newDoc) { actions().onNewDoc() }
-                        Action(s.newWindow) { actions().onNewWindow() }
+                        Action(s.newDoc, shortcut = "Ctrl+N") { actions().onNewDoc() }
+                        Action(s.newWindow, shortcut = "Ctrl+Shift+N") { actions().onNewWindow() }
                         Divider()
-                        Action(s.openFile) { actions().onOpenFile() }
+                        Action(s.openFile, shortcut = "Ctrl+O") { actions().onOpenFile() }
                         Action(s.openFolder) { actions().onOpenFolder() }
-                        Action(s.openQuickly) { actions().onOpenQuickly() }
+                        Action(s.openQuickly, shortcut = "Ctrl+P") { actions().onOpenQuickly() }
                         Expandable(s.recentFiles, recentExpanded) { recentExpanded = !recentExpanded }
                         if (recentExpanded) {
                             if (existingRecents.isEmpty()) {
@@ -312,11 +311,11 @@ internal fun DesktopTopMenuBar(
                             }
                         }
                         Divider()
-                        Action(s.dailyNote, enabled = state.hasRootDir) { actions().onDailyNote() }
-                        Action(s.templates, enabled = state.hasRootDir) { actions().onOpenTemplates() }
+                        Action(s.dailyNote) { actions().onDailyNote() }
+                        Action(s.templates) { actions().onOpenTemplates() }
                         Divider()
-                        Action(s.save, enabled = state.hasActiveTab) { actions().onSave() }
-                        Action(s.saveAs, enabled = state.hasActiveTab) { actions().onSaveAs() }
+                        Action(s.save, shortcut = "Ctrl+S", enabled = state.hasActiveTab) { actions().onSave() }
+                        Action(s.saveAs, shortcut = "Ctrl+Shift+S", enabled = state.hasActiveTab) { actions().onSaveAs() }
                         Divider()
                         Action(s.importAction) { actions().onImport() }
                         Expandable(s.exportAction, exportExpanded, enabled = state.hasActiveTab) {
@@ -341,9 +340,9 @@ internal fun DesktopTopMenuBar(
                             }
                         }
                         Divider()
-                        Action(s.preferences) { actions().onPreferences() }
+                        Action(s.preferences, shortcut = "Ctrl+,") { actions().onPreferences() }
                         Divider()
-                        Action(s.close, enabled = state.hasActiveTab) { actions().onCloseTab() }
+                        Action(s.close, shortcut = "Ctrl+W", enabled = state.hasActiveTab) { actions().onCloseTab() }
                     }
                 }
 
@@ -357,11 +356,11 @@ internal fun DesktopTopMenuBar(
                     onDismiss = ::closeAllMenus,
                 ) {
                     with(menuScope) {
-                        Action(s.undo, enabled = state.hasActiveTab) { actions().onUndo() }
-                        Action(s.redo, enabled = state.hasActiveTab) { actions().onRedo() }
+                        Action(s.undo, shortcut = "Ctrl+Z", enabled = state.hasActiveTab) { actions().onUndo() }
+                        Action(s.redo, shortcut = "Ctrl+Y", enabled = state.hasActiveTab) { actions().onRedo() }
                         Divider()
-                        Action(s.smartPaste, enabled = state.hasActiveTab) { actions().onSmartPaste() }
-                        Action(s.copyAsMarkdown, enabled = state.hasActiveTab) {
+                        Action(s.smartPaste, shortcut = "Ctrl+Shift+V", enabled = state.hasActiveTab) { actions().onSmartPaste() }
+                        Action(s.copyAsMarkdown, shortcut = "Ctrl+Shift+C", enabled = state.hasActiveTab) {
                             actions().onCopyAs(CopyFormat.MARKDOWN)
                         }
                         Action(s.copyAsHtml, enabled = state.hasActiveTab) {
@@ -371,11 +370,11 @@ internal fun DesktopTopMenuBar(
                             actions().onCopyAs(CopyFormat.PLAIN_TEXT)
                         }
                         Divider()
-                        Action(s.selectLine, enabled = state.hasActiveTab) { actions().onSelectLine() }
-                        Action(s.selectStyleScope, enabled = state.hasActiveTab) {
+                        Action(s.selectLine, shortcut = "Ctrl+L", enabled = state.hasActiveTab) { actions().onSelectLine() }
+                        Action(s.selectStyleScope, shortcut = "Ctrl+E", enabled = state.hasActiveTab) {
                             actions().onSelectStyleScope()
                         }
-                        Action(s.selectWord, enabled = state.hasActiveTab) { actions().onSelectWord() }
+                        Action(s.selectWord, shortcut = "Ctrl+D", enabled = state.hasActiveTab) { actions().onSelectWord() }
                         Divider()
                         Expandable(s.lineEndings, lineEndingsExpanded, enabled = state.hasActiveTab) {
                             lineEndingsExpanded = !lineEndingsExpanded
@@ -395,8 +394,8 @@ internal fun DesktopTopMenuBar(
                             ) { actions().onConvertLineEnding(LineEnding.LF) }
                         }
                         Divider()
-                        Action(s.find, enabled = state.hasActiveTab) { actions().onFind() }
-                        Action(s.findAndReplace, enabled = state.hasActiveTab) {
+                        Action(s.find, shortcut = "Ctrl+F", enabled = state.hasActiveTab) { actions().onFind() }
+                        Action(s.findAndReplace, shortcut = "Ctrl+H", enabled = state.hasActiveTab) {
                             actions().onFindAndReplace()
                         }
                     }
@@ -413,27 +412,27 @@ internal fun DesktopTopMenuBar(
                 ) {
                     with(menuScope) {
                         for (level in 1..6) {
-                            Action("${s.headingLabel} $level", enabled = state.hasActiveTab) {
+                            Action("${s.headingLabel} $level", shortcut = "Ctrl+$level", enabled = state.hasActiveTab) {
                                 actions().onHeadingLevel(level)
                             }
                         }
-                        Action(s.paragraphLabel, enabled = state.hasActiveTab) {
+                        Action(s.paragraphLabel, shortcut = "Ctrl+0", enabled = state.hasActiveTab) {
                             actions().onHeadingLevel(0)
                         }
-                        Action(s.increaseHeading, enabled = state.hasActiveTab) {
+                        Action(s.increaseHeading, shortcut = "Ctrl+=", enabled = state.hasActiveTab) {
                             actions().onStepHeading(true)
                         }
-                        Action(s.decreaseHeading, enabled = state.hasActiveTab) {
+                        Action(s.decreaseHeading, shortcut = "Ctrl+-", enabled = state.hasActiveTab) {
                             actions().onStepHeading(false)
                         }
                         Divider()
-                        Action(s.table, enabled = state.hasActiveTab) { actions().onInsertTable() }
-                        Action(s.codeFences, enabled = state.hasActiveTab) { actions().onCodeFences() }
-                        Action(s.mathBlock, enabled = state.hasActiveTab) { actions().onMathBlock() }
-                        Action(s.quote, enabled = state.hasActiveTab) { actions().onQuote() }
+                        Action(s.table, shortcut = "Ctrl+T", enabled = state.hasActiveTab) { actions().onInsertTable() }
+                        Action(s.codeFences, shortcut = "Ctrl+Shift+K", enabled = state.hasActiveTab) { actions().onCodeFences() }
+                        Action(s.mathBlock, shortcut = "Ctrl+Shift+M", enabled = state.hasActiveTab) { actions().onMathBlock() }
+                        Action(s.quote, shortcut = "Ctrl+Shift+Q", enabled = state.hasActiveTab) { actions().onQuote() }
                         Divider()
-                        Action(s.orderedList, enabled = state.hasActiveTab) { actions().onOrderedList() }
-                        Action(s.unorderedList, enabled = state.hasActiveTab) {
+                        Action(s.orderedList, shortcut = "Ctrl+Shift+[", enabled = state.hasActiveTab) { actions().onOrderedList() }
+                        Action(s.unorderedList, shortcut = "Ctrl+Shift+]", enabled = state.hasActiveTab) {
                             actions().onUnorderedList()
                         }
                         Action(s.taskList, enabled = state.hasActiveTab) { actions().onTaskList() }
@@ -457,19 +456,19 @@ internal fun DesktopTopMenuBar(
                     onDismiss = ::closeAllMenus,
                 ) {
                     with(menuScope) {
-                        Action(s.bold, enabled = state.hasActiveTab) { actions().onBold() }
-                        Action(s.italic, enabled = state.hasActiveTab) { actions().onItalic() }
-                        Action(s.underline, enabled = state.hasActiveTab) { actions().onUnderline() }
-                        Action(s.inlineCode, enabled = state.hasActiveTab) { actions().onInlineCode() }
-                        Action(s.strikethrough, enabled = state.hasActiveTab) {
+                        Action(s.bold, shortcut = "Ctrl+B", enabled = state.hasActiveTab) { actions().onBold() }
+                        Action(s.italic, shortcut = "Ctrl+I", enabled = state.hasActiveTab) { actions().onItalic() }
+                        Action(s.underline, shortcut = "Ctrl+U", enabled = state.hasActiveTab) { actions().onUnderline() }
+                        Action(s.inlineCode, shortcut = "Ctrl+Shift+`", enabled = state.hasActiveTab) { actions().onInlineCode() }
+                        Action(s.strikethrough, shortcut = "Alt+Shift+5", enabled = state.hasActiveTab) {
                             actions().onStrikethrough()
                         }
                         Action(s.highlight, enabled = state.hasActiveTab) { actions().onHighlight() }
                         Divider()
-                        Action(s.hyperlink, enabled = state.hasActiveTab) { actions().onHyperlink() }
-                        Action(s.image, enabled = state.hasActiveTab) { actions().onImage() }
+                        Action(s.hyperlink, shortcut = "Ctrl+K", enabled = state.hasActiveTab) { actions().onHyperlink() }
+                        Action(s.image, shortcut = "Ctrl+Shift+I", enabled = state.hasActiveTab) { actions().onImage() }
                         Divider()
-                        Action(s.clearFormat, enabled = state.hasActiveTab) { actions().onClearFormat() }
+                        Action(s.clearFormat, shortcut = "Ctrl+\\", enabled = state.hasActiveTab) { actions().onClearFormat() }
                     }
                 }
 
@@ -483,22 +482,23 @@ internal fun DesktopTopMenuBar(
                     onDismiss = ::closeAllMenus,
                 ) {
                     with(menuScope) {
-                        Checkbox(s.toggleSidebar, state.sidebarOpen) { actions().onToggleSidebar() }
-                        Action(s.outline) { actions().onShowOutline() }
-                        Action(s.fileTree) { actions().onShowFileTree() }
+                        Checkbox(s.toggleSidebar, state.sidebarOpen, shortcut = "Ctrl+Shift+L") { actions().onToggleSidebar() }
+                        Action(s.outline, shortcut = "Ctrl+Shift+1") { actions().onShowOutline() }
+                        Action(s.fileTree, shortcut = "Ctrl+Shift+3") { actions().onShowFileTree() }
                         Divider()
-                        Checkbox(s.sourceCodeMode, state.isSourceMode, enabled = state.hasActiveTab) {
+                        Checkbox(s.sourceCodeMode, state.isSourceMode, enabled = state.hasActiveTab, shortcut = "Ctrl+/") {
                             actions().onToggleSourceMode()
                         }
-                        Checkbox(s.focusMode, state.isFocusMode, enabled = state.hasActiveTab) {
+                        Checkbox(s.focusMode, state.isFocusMode, enabled = state.hasActiveTab, shortcut = "F8") {
                             actions().onToggleFocusMode()
                         }
                         Checkbox(
                             s.typewriterMode,
                             state.isTypewriterMode,
                             enabled = state.hasActiveTab,
+                            shortcut = "F9",
                         ) { actions().onToggleTypewriterMode() }
-                        Checkbox(s.readMode, state.isReadMode, enabled = state.hasActiveTab) {
+                        Checkbox(s.readMode, state.isReadMode, enabled = state.hasActiveTab, shortcut = "Ctrl+Shift+E") {
                             actions().onToggleReadMode()
                         }
                         Divider()
@@ -507,11 +507,11 @@ internal fun DesktopTopMenuBar(
                                 actions().onToggleFavorite()
                             }
                         }
-                        Checkbox(s.fullscreen, state.isFullscreen) { actions().onToggleFullscreen() }
+                        Checkbox(s.fullscreen, state.isFullscreen, shortcut = "F11") { actions().onToggleFullscreen() }
                         Divider()
-                        Action(s.actualSize) { actions().onActualSize() }
-                        Action(s.zoomIn) { actions().onZoomIn() }
-                        Action(s.zoomOut) { actions().onZoomOut() }
+                        Action(s.actualSize, shortcut = "Ctrl+Shift+0") { actions().onActualSize() }
+                        Action(s.zoomIn, shortcut = "Ctrl+Shift+=") { actions().onZoomIn() }
+                        Action(s.zoomOut, shortcut = "Ctrl+Shift+-") { actions().onZoomOut() }
                     }
                 }
 
@@ -619,6 +619,7 @@ private class DesktopMenuScope(
         label: String,
         enabled: Boolean = true,
         indented: Boolean = false,
+        shortcut: String? = null,
         onClick: () -> Unit,
     ) {
         DropdownMenuItem(
@@ -628,6 +629,11 @@ private class DesktopMenuScope(
                 onClick()
             },
             modifier = Modifier.heightIn(min = 28.dp),
+            trailingIcon = if (shortcut != null) {
+                { MenuItemTrailing(shortcut, checked = false, enabled) }
+            } else {
+                null
+            },
             enabled = enabled,
             colors = itemColors,
             contentPadding = MENU_ITEM_PADDING,
@@ -640,6 +646,7 @@ private class DesktopMenuScope(
         checked: Boolean,
         enabled: Boolean = true,
         indented: Boolean = false,
+        shortcut: String? = null,
         onClick: () -> Unit,
     ) {
         DropdownMenuItem(
@@ -649,15 +656,8 @@ private class DesktopMenuScope(
                 onClick()
             },
             modifier = Modifier.heightIn(min = 28.dp),
-            trailingIcon = if (checked) {
-                {
-                    Text(
-                        text = "✓",
-                        color = if (enabled) chrome.text else chrome.secondaryText,
-                        fontSize = 12.sp,
-                        fontFamily = MdTokens.themeSansFontFamily,
-                    )
-                }
+            trailingIcon = if (checked || shortcut != null) {
+                { MenuItemTrailing(shortcut, checked, enabled) }
             } else {
                 null
             },
@@ -699,6 +699,31 @@ private class DesktopMenuScope(
             thickness = 1.dp,
             color = chrome.divider,
         )
+    }
+
+    /** Atalho em cor secundária e/ou o ✓ de item marcado, alinhados à direita. */
+    @Composable
+    private fun MenuItemTrailing(shortcut: String?, checked: Boolean, enabled: Boolean) {
+        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (shortcut != null) {
+                Text(
+                    text = shortcut,
+                    color = chrome.secondaryText,
+                    fontSize = 11.sp,
+                    fontFamily = MdTokens.themeSansFontFamily,
+                    maxLines = 1,
+                )
+            }
+            if (checked) {
+                Text(
+                    text = "✓",
+                    modifier = Modifier.padding(start = 8.dp),
+                    color = if (enabled) chrome.text else chrome.secondaryText,
+                    fontSize = 12.sp,
+                    fontFamily = MdTokens.themeSansFontFamily,
+                )
+            }
+        }
     }
 
     @Composable

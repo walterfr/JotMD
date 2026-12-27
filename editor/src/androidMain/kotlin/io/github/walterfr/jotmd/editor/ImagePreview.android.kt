@@ -36,11 +36,12 @@ private val bitmapCache = object : LruCache<String, Bitmap>(
 }
 
 // Cache de destinos que falharam ao abrir/decodificar para evitar I/O repetido a cada recomposição.
+// Valor: `true` = arquivo não existe; `false` = existe (ou não é permitido) mas não carregou.
 private val failedImageCache = LruCache<String, Boolean>(256)
 
 /** Decodifica em duas passadas (dimensões, depois reduzida). Null = fallback textual. */
 private fun decodeScaled(context: android.content.Context, destination: String): Bitmap? {
-    if (failedImageCache.get(destination) == true) return null
+    if (failedImageCache.get(destination) != null) return null
     if (!isAllowedImageScheme(destination)) return null
     bitmapCache.get(destination)?.let { return it }
     return try {
@@ -58,27 +59,37 @@ private fun decodeScaled(context: android.content.Context, destination: String):
             failedImageCache.remove(destination)
             bitmapCache.put(destination, decoded)
         } else {
-            failedImageCache.put(destination, true)
+            failedImageCache.put(destination, false)
         }
         decoded
-    } catch (_: Exception) {
-        failedImageCache.put(destination, true)
+    } catch (e: Exception) {
+        failedImageCache.put(destination, e is java.io.FileNotFoundException)
         null
     } catch (_: OutOfMemoryError) {
         null
     }
 }
 
+/** Resultado de uma tentativa; `null` no estado = ainda carregando. */
+private class Loaded(val bitmap: Bitmap?, val missing: Boolean)
+
+private fun loaded(destination: String, bitmap: Bitmap?) =
+    Loaded(bitmap, failedImageCache.get(destination) == true)
+
 @Composable
 internal fun ImagePreview(image: ImageRef, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val cachedBitmap = remember(image.destination) { bitmapCache.get(image.destination) }
-    val cachedFailure = remember(image.destination) { failedImageCache.get(image.destination) == true }
-    val bitmap by produceState<Bitmap?>(initialValue = cachedBitmap, image.destination) {
-        if (value == null && !cachedFailure && failedImageCache.get(image.destination) != true) {
-            value = withContext(Dispatchers.IO) { decodeScaled(context, image.destination) }
+    val cached = remember(image.destination) {
+        bitmapCache.get(image.destination)?.let { Loaded(it, false) }
+            ?: failedImageCache.get(image.destination)?.let { Loaded(null, it) }
+    }
+    val result by produceState(initialValue = cached, image.destination) {
+        value = cached ?: withContext(Dispatchers.IO) {
+            loaded(image.destination, decodeScaled(context, image.destination))
         }
     }
+    val bitmap = result?.bitmap
+    val strings = LocalJotStrings.current
     Box(
         modifier
             .fillMaxWidth()
@@ -89,13 +100,19 @@ internal fun ImagePreview(image: ImageRef, modifier: Modifier = Modifier) {
         Column {
             if (bitmap != null) {
                 Image(
-                    bitmap = bitmap!!.asImageBitmap(),
+                    bitmap = bitmap.asImageBitmap(),
                     contentDescription = image.alt,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                 )
             } else {
                 BasicText(
-                    AnnotatedString("[imagem] ${image.alt.ifBlank { "Imagem" }}"),
+                    AnnotatedString(
+                        imageFallbackLabel(
+                            result?.let { if (it.missing) strings.imageNotFound else strings.imageLoadFailed },
+                            image.alt,
+                            strings.image,
+                        ),
+                    ),
                     style = bodyStyle.copy(fontWeight = FontWeight.Medium),
                 )
             }

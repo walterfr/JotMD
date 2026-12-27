@@ -1,6 +1,9 @@
 package io.github.walterfr.jotmd.editor
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -31,6 +35,8 @@ import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -46,14 +52,16 @@ import io.github.walterfr.jotmd.core.Block
 import io.github.walterfr.jotmd.core.BlockType
 import io.github.walterfr.jotmd.core.DocRefs
 import io.github.walterfr.jotmd.core.OutlineEntry
+import io.github.walterfr.jotmd.core.extractMathBlock
 import io.github.walterfr.jotmd.editor.ops.activeLine1Based
 import io.github.walterfr.jotmd.editor.ops.formatSourceGutter
 import io.github.walterfr.jotmd.editor.ops.highlightMarkdownSource
 
 /**
  * Um bloco editável: focado mostra o markdown cru num [BasicTextField],
- * desfocado mostra o [BlockRenderer]. Fonte crua em monoespaçada, como o
- * source mode do Typora real (CodeMirror) — ver DESIGN.md.
+ * desfocado mostra o [BlockRenderer]. Parágrafo, título, lista e citação focados
+ * mantêm a fonte do corpo (o texto não reflui); cerca, tabela, front matter, math,
+ * HTML e o modo código-fonte inteiro usam monoespaçada.
  *
  * Aproximação por bloco inteiro, não por span como o Typora hoje: expõe a
  * sintaxe do bloco todo, não só do trecho sob o cursor. Deliberado, ver
@@ -76,7 +84,25 @@ fun BlockEditor(
     }
     // Modo leitura: tocar não foca (sem `clickable`) e os controles de edição de tabela somem.
     val editable = !state.isReadMode
-    val tapToFocus = if (editable) Modifier.clickable { state.focus(block) } else Modifier
+    // O texto tocado grava aqui a posição no fonte (ver SourceText) e o `clickable` a consome.
+    // A limpeza roda na passagem Initial, antes do filho: toque fora do texto = cursor no fim.
+    val tapOffset = remember(block.id) { arrayOfNulls<Int>(1) }
+    val onSourceTap: (Int) -> Unit = remember(tapOffset) { { tapOffset[0] = it } }
+    val tapToFocus = if (editable) {
+        Modifier
+            .pointerInput(tapOffset) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    tapOffset[0] = null
+                }
+            }
+            .clickable {
+                state.focus(block, tapOffset[0])
+                tapOffset[0] = null
+            }
+    } else {
+        Modifier
+    }
     val activeSearchRange = state.activeSearchMatch
         ?.takeIf { it.blockId == block.id }
         ?.rangeInBlock
@@ -86,13 +112,27 @@ fun BlockEditor(
             val text = state.editValue.text
             val totalLines = text.count { it == '\n' } + 1
             val activeLine = activeLine1Based(text, state.editValue.selection.start)
-            Row(itemModifier.fillMaxWidth()) {
-                if (state.isSourceMode) {
-                    SourceGutter(formatSourceGutter(totalLines, activeLine))
-                    Spacer(Modifier.width(8.dp))
+            Column(itemModifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth()) {
+                    if (state.isSourceMode) {
+                        SourceGutter(formatSourceGutter(totalLines, activeLine))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    key(block.id) {
+                        FocusedBlockField(block, state, activeSearchRange, Modifier.weight(1f))
+                    }
                 }
-                key(block.id) {
-                    FocusedBlockField(block, state, activeSearchRange, Modifier.weight(1f))
+                // Em toque não há hover: a tabela focada leva os controles junto.
+                if (block.type == BlockType.TABLE && !state.isSourceMode) {
+                    TableControls(
+                        onAddRow = { state.tableAddRow(block.id) },
+                        onRemoveRow = { state.tableRemoveRow(block.id) },
+                        onMoveRow = { state.tableMoveRow(block.id, it) },
+                        onAddColumn = { state.tableAddColumn(block.id) },
+                        onRemoveColumn = { state.tableRemoveColumn(block.id) },
+                        onMoveColumn = { state.tableMoveColumn(block.id, if (it < 0) 1 else 0, it) },
+                        onCycleAlign = { state.tableCycleAlignment(block.id, it) },
+                    )
                 }
             }
         }
@@ -112,14 +152,17 @@ fun BlockEditor(
             Row(itemModifier.fillMaxWidth().then(tapToFocus)) {
                 SourceGutter(formatSourceGutter(totalLines, activeLine1Based = null))
                 Spacer(Modifier.width(8.dp))
-                BasicText(
-                    text = highlighted,
-                    modifier = Modifier.weight(1f),
-                    style = sourceStyle,
-                )
+                CompositionLocalProvider(LocalSourceTap provides onSourceTap) {
+                    SourceText(
+                        text = highlighted,
+                        source = block.source,
+                        modifier = Modifier.weight(1f),
+                        style = sourceStyle,
+                    )
+                }
             }
         }
-        else -> {
+        else -> CompositionLocalProvider(LocalSourceTap provides onSourceTap) {
             BlockRenderer(
                 block = block,
                 modifier = itemModifier.fillMaxWidth().then(tapToFocus),
@@ -146,6 +189,7 @@ fun BlockEditor(
                 onCopyCode = onCopyCode,
                 onOpenImageLightbox = onOpenImageLightbox,
                 isReadMode = state.isReadMode,
+                keepTableControls = state.lastFocusedId == block.id,
             )
         }
     }
@@ -202,11 +246,20 @@ private fun FocusedBlockField(
                 (event.isCtrlPressed || event.isAltPressed) && handleKey(event, block, state, clipboard)
             }
             .onPreviewKeyEvent { event -> handleKey(event, block, state, clipboard) },
-        textStyle = sourceStyle,
+        textStyle = if (usesBodyFont(block, state)) bodyStyle else sourceStyle,
         cursorBrush = SolidColor(MdTokens.link),
         visualTransformation = visualTransformation,
     )
 }
+
+/** Texto corrido mantém a fonte do renderizado ao ganhar foco. */
+private fun usesBodyFont(block: Block, state: EditorState): Boolean = !state.isSourceMode &&
+    when (block.type) {
+        BlockType.PARAGRAPH -> extractMathBlock(block.source) == null &&
+            !block.source.trimStart().startsWith("$$")
+        BlockType.HEADING, BlockType.UNORDERED_LIST, BlockType.ORDERED_LIST, BlockType.BLOCKQUOTE -> true
+        else -> false
+    }
 
 private fun buildSourceHighlight(
     source: String,

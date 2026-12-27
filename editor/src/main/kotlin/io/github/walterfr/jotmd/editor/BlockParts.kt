@@ -22,6 +22,8 @@ data class ListRow(
     val content: AnnotatedString,
     /** Offset do `[` do checkbox no source; `toggleTask` troca o caractere logo depois. */
     val checkOffset: Int? = null,
+    /** Offset do texto do item no source (mapeia o toque); `null` em item vazio. */
+    val sourceStart: Int? = null,
 )
 
 fun listRows(source: String): List<ListRow> {
@@ -54,6 +56,7 @@ private fun collectRows(node: ASTNode, ctx: Ctx, depth: Int, out: MutableList<Li
                     marker = marker,
                     checked = checked,
                     checkOffset = box?.startOffset,
+                    sourceStart = child.pick(MarkdownElementTypes.PARAGRAPH)?.startOffset,
                     content = buildAnnotatedString {
                         for (part in child.children) {
                             if (part.type == MarkdownElementTypes.PARAGRAPH) {
