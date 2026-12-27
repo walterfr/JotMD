@@ -267,6 +267,7 @@ Concluído em `v0.10.0` (`versionCode 18`):
   `aapt2 dump permissions`). Desktop: `DesktopUpdater.kt` só no app empacotado
   (`jpackage.app-version`); MSI/EXE em Program Files baixa o `.msi` e roda `msiexec /i`, portátil
   só abre a página do release. Quem tem a v0.9.1 ou anterior instala a próxima à mão uma vez.
+  Validado de ponta a ponta 0.10.0 → 0.10.1 no tablet (`PackageInstaller`) e no Windows (MSI).
 
 Concluído em `v0.10.1` (`versionCode 19`):
 
