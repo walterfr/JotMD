@@ -11,7 +11,15 @@
 
 Leitor e editor de Markdown nativo para **Android** e **Windows Desktop**, com UI/UX inspirada no [Typora](https://typora.io/). Construído **100% em Jetpack Compose / Compose Multiplatform**, sem WebView e sem telemetria.
 
-- **Android:** armazenamento exclusivo via *Storage Access Framework* (SAF), pronto para o [F-Droid](fdroid/io.github.walterfr.jotmd.yml).
+<p align="center">
+  <img src="fastlane/metadata/android/en-US/images/tenInchScreenshots/1.png" alt="Documento renderizado no tablet: sumário, títulos, fórmula e código" width="49%">
+  <img src="fastlane/metadata/android/en-US/images/tenInchScreenshots/3.png" alt="Modo código-fonte no tema escuro Night" width="49%">
+</p>
+<p align="center">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="Listas, tarefas, código e tabela em tela vertical" width="32%">
+</p>
+
+- **Android:** acesso só aos arquivos e pastas que você escolher (*Storage Access Framework*). Inclusão no F-Droid em revisão (MR `!59583` no `fdroiddata`); a receita enviada é [`fdroid/io.github.walterfr.jotmd.yml`](fdroid/io.github.walterfr.jotmd.yml).
 - **Windows:** shell desktop JVM compartilhando `:core-md` e os fontes de `:editor` com suporte a árvore de pasta em tempo real, atalhos e pacotes nativos (`.msi`, `.exe` e `.zip` portátil).
 
 ---
@@ -22,23 +30,27 @@ Baixe os instaladores e checksums (`SHA256SUMS.txt`) na página de [**GitHub Rel
 
 | Plataforma | Artefato | Observação |
 |---|---|---|
-| Android 8.0+ | `jotmd-android-0.10.1.apk` | Assinado via release CI; com atualização OTA (`INTERNET` + instalar pacotes). A versão do F-Droid não tem rede |
+| Android 8.0+ | `jotmd-android-0.10.1.apk` | Assinado via release CI; com atualização pelo próprio app (permissões de internet e de instalar pacotes) |
 | Windows (x64) | `jotmd-windows-0.10.1.msi` | Instalador Windows padrão (WiX) com associação `.md` |
 | Windows (x64) | `jotmd-windows-0.10.1-setup.exe` | Instalador executável com associação `.md` |
 | Windows (x64) | `jotmd-windows-0.10.1-portable.zip` | Versão portátil (extraia e execute `JotMD.exe`) |
+
+**Atualizações:** o APK do GitHub/itch.io e o app de desktop consultam a API do GitHub ao abrir (desligável nas Preferências). O APK e a instalação MSI/EXE atualizam o próprio app; a versão portátil só abre a página do release. O build do F-Droid não tem rede.
 
 ---
 
 ## Funcionalidades
 
-### Editor & Motor de Markdown ("Escolha C")
-- **Edição por bloco sem WebView:** `LazyColumn` de blocos — o bloco focado abre em `BasicTextField` com Markdown cru enquanto os demais são renderizados formatados, mantendo a string Markdown como única fonte da verdade.
+### Editor
+- **Edição no próprio texto formatado, sem painel de prévia:** o bloco em que você está mostra o Markdown cru; os demais aparecem renderizados.
 - **Edição inteligente estilo Typora:**
   - `SmartEnter`: continua listas (`-`, `*`, `+`, `1.`, `- [ ]`), citações (`>`) e sai da estrutura em item vazio ou ao fim de front matter YAML.
   - `SmartBackspace` em cascata: remove checkbox, marcador de lista/citação, reduz indentação antes de fundir com o bloco anterior (com proteção contra eco stale do teclado virtual Android/SwiftKey).
   - `SmartTab` (`Tab`/`Shift+Tab`), `SmartPair` (auto-fechamento e envolvimento de seleção) e `SmartDelete` nas fronteiras de bloco.
   - Undo/Redo por documento com coalescência temporal (~500 ms).
-- **Invariante inegociável:** `serialize(parse(texto)) == texto`, **byte a byte** (preservando separadores originais e BOM UTF-8).
+- **Seu arquivo não é reformatado:** o que você não editou fica byte a byte igual.
+- **Autocompletar:** `/` (comandos), `[[` (notas), `#` (tags) e `:emoji:`.
+- **Emoji** por código (`:rocket:`), **barra de ferramentas** de formatação e **Copiar como** Markdown, HTML ou texto puro.
 
 ### Sintaxe Suportada
 - Títulos ATX (`#`–`######`) e Setext (`===` / `---`)
@@ -54,14 +66,18 @@ Baixe os instaladores e checksums (`SHA256SUMS.txt`) na página de [**GitHub Rel
 - **WikiLinks e Tags:** `[[wikilinks|alias]]` clicáveis para abrir notas da pasta e `#tags` (corpo e YAML) clicáveis para filtrar
 
 ### Modos de Leitura, Escrita & Temas
+- **Modo leitura:** bloqueia a edição; as caixas de tarefa continuam clicáveis.
+- **Conforto de leitura:** fonte do tema, sans, serif ou mono; entrelinha; barra de progresso; posição de rolagem lembrada; imagem ampliada ao toque; botão `Copiar` nos blocos de código; tela cheia no Android.
 - **5 temas do Typora:** `GitHub`, `Newsprint`, `Pixyll`, `Whitey` e `Night` (escuro).
 - **Modo Código Fonte (`</>` / `Ctrl+/`):** realce sintático em Markdown ao vivo via `VisualTransformation` (comprimento 1:1 preservando cursor) e gutter seletivo numerando apenas linha `1`, linha ativa, múltiplos de `10` e última linha.
 - **Modo Foco (`Foco`):** reduz opacidade de blocos inativos durante a digitação.
-- **Modo Máquina de Escrever (`Máquina`, Desktop):** mantém o bloco ativo centralizado na viewport.
+- **Modo Máquina de Escrever (`Máquina` / `F9`):** mantém o bloco ativo centralizado na viewport.
 - **Coluna centralizada:** largura máxima `860.dp` no modo visual e `800.dp` no modo código-fonte.
 - **Painel de Índices & Contagem de Palavras:** aba `"Índices"` (Outline) na gaveta Android e sidebar Desktop, além de contagem de palavras (CJK-aware, `382` WPM para tempo estimado de leitura).
 
 ### Workspace, Busca, Colagem Rica & Exportação
+- **Organização:** favoritos (`★`), arquivos recentes, **Nota Diária** e modelos na pasta `Templates/`, final de linha LF/CRLF opcional.
+- **Android:** widget de nota na tela inicial (com tarefas clicáveis) e painel lateral fixo em tablet na horizontal.
 - **Multi-abas e Autosave:** abas independentes (`EditorState` + histórico undo próprio), título padrão `"Sem Título"`, autosave com debounce de 1 s e flush ao sair.
 - **Gerenciamento de pasta (CRUD):**
   - **Android (SAF):** criar nota (`+ Nota`), criar pasta (`+ Pasta`), renomear, excluir e navegar árvore via `DocumentsContract` (sem `MANAGE_EXTERNAL_STORAGE`).
@@ -75,7 +91,8 @@ Baixe os instaladores e checksums (`SHA256SUMS.txt`) na página de [**GitHub Rel
 - **Exportação:**
   - **HTML** autocontido (`exportToHtml`) compatível com classes `.typora-export`, `[TOC]` com âncoras, tema claro/escuro, LaTeX, alertas e notas de rodapé;
   - **PDF 1.4 nativo** em folha A4 (`exportToPdf`) sem dependências externas, com `[TOC]`, paginação automática, alertas coloridos, tabelas, links/notas de rodapé e fallback ASCII para matemática em `WinAnsi`.
-- **Importação, preferências e abertura externa (`v0.4.0`):**
+  - **Pandoc (Desktop, opcional):** com o [Pandoc](https://pandoc.org/) instalado, exporta Word, EPUB, RTF, LaTeX e OpenDocument.
+- **Importação, preferências e abertura externa:**
   - Importação pura em Kotlin de **HTML, DOCX e EPUB** para Markdown (`DocumentImport`) e escrita atômica com recuperação automática de rascunhos (`DraftStore`);
   - Modal de **Preferências** persistidas (5 temas, fonte `12–24 sp`, largura de coluna `600–1200 dp`, autopareamento, indentação, idioma **EN/PT-BR** e restauração de sessão);
   - Abertura direta de `.md`/`.txt` via intents externos (`VIEW`/`EDIT`/`SEND`) no Android e CLI / associação `.md` nos instaladores Windows (`.msi`/`.exe`).
@@ -84,19 +101,36 @@ Baixe os instaladores e checksums (`SHA256SUMS.txt`) na página de [**GitHub Rel
 
 ## Atalhos de Teclado
 
-| Atalho | Ação | Contexto |
+Para teclado físico (desktop e Android). Os de formatação e parágrafo agem no bloco focado.
+
+| Atalho | Ação | Onde |
 |---|---|---|
-| `Ctrl+B` / `Ctrl+I` | Negrito (`**`) / Itálico (`*`) | Bloco focado |
-| `Ctrl+U` / `Ctrl+K` | Sublinhado (`<u>`) / Link (`[]()`) | Bloco focado |
-| `Ctrl+T` | Inserir tabela `3x4` | Editor / Desktop |
-| `Ctrl+/` | Alternar Modo Código Fonte (`</>`) | Editor / Desktop |
-| `Ctrl+Shift+V` | Colar+ (Imagem PNG / HTML → MD / Markdown) | Desktop |
-| `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Desfazer / Refazer | Bloco focado |
-| `Ctrl+F` / `Esc` | Buscar na nota / Fechar barra ou Quick Open | Desktop |
-| `Ctrl+P` | Quick Open na pasta e abas abertas | Desktop |
-| `Ctrl+S` | Salvar arquivo ativo (ou *Salvar como*) | Desktop |
-| `Tab` / `Shift+Tab` | Indentar / desindentar lista e bloco | Bloco focado |
-| `↑` / `↓` | Navegar para o bloco anterior / seguinte nas bordas | Bloco focado |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+U` / `Ctrl+K` | Negrito / itálico / sublinhado / link | Ambos |
+| `Ctrl+Shift+` `` ` `` / `Alt+Shift+5` / `Ctrl+Shift+I` | Código / riscado / imagem | Ambos |
+| `Ctrl+0..6` | Parágrafo (`0`) ou título H1–H6 | Ambos |
+| `Ctrl+=` / `Ctrl+-` | Subir / descer o nível do título | Ambos |
+| `Ctrl+\` | Limpar formatação | Ambos |
+| `Ctrl+Shift+Q` / `Ctrl+Shift+[` / `Ctrl+Shift+]` | Citação / lista numerada / lista | Ambos |
+| `Ctrl+Shift+K` / `Ctrl+Shift+M` | Bloco de código / fórmula | Ambos |
+| `Ctrl+T` | Inserir tabela `3x4` | Ambos |
+| `Tab` / `Shift+Tab` (`Ctrl+[` / `Ctrl+]`) | Indentar / desindentar | Ambos |
+| `Ctrl+L` / `Ctrl+D` / `Ctrl+E` | Selecionar linha / palavra / escopo de estilo | Ambos |
+| `Ctrl+Shift+D` / `Ctrl+Shift+C` | Apagar palavra / copiar como Markdown | Ambos |
+| `Ctrl+Z` / `Ctrl+Y` ou `Ctrl+Shift+Z` | Desfazer / refazer | Ambos |
+| `Ctrl+Home` / `Ctrl+End` / `Ctrl+J` | Início / fim / ir para a seleção | Ambos |
+| `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | Nova aba / abrir / salvar / salvar como | Ambos |
+| `Ctrl+W` / `Ctrl+Shift+T` | Fechar / reabrir aba | Ambos |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Próxima aba / aba anterior | Ambos |
+| `Ctrl+F` / `Ctrl+H` | Buscar / substituir na nota | Ambos |
+| `Ctrl+/` | Modo código-fonte | Ambos |
+| `Ctrl+Shift+E` | Modo leitura | Ambos |
+| `F8` / `F9` | Modo foco / máquina de escrever | Ambos |
+| `Ctrl+Shift+L` / `Ctrl+Shift+1` / `Ctrl+Shift+3` | Barra lateral / índices / arquivos | Ambos |
+| `Ctrl+Shift+=` / `Ctrl+Shift+-` / `Ctrl+Shift+0` | Zoom: mais / menos / padrão | Ambos |
+| `Ctrl+,` | Preferências | Ambos |
+| `Ctrl+P` | Abrir rápido (pasta e abas) | Desktop |
+| `Ctrl+Shift+V` | Colar+ (imagem / HTML → Markdown) | Desktop |
+| `Ctrl+Shift+N` / `F11` / `Esc` | Nova janela / tela cheia / fechar barra | Desktop |
 
 ---
 
@@ -115,39 +149,51 @@ core-md  ──▶  editor  ──▶  app (Android SAF + FTS4)
 | [`:app`](app/) | Android (`compileSdk 35`, `minSdk 26`) | `MainActivity`, `TabManager`, `FileSession`, `FileBrowser` (SAF CRUD + `DocumentsContract`), `SearchIndex` (SQLite FTS4) |
 | [`:desktop`](desktop/) | Compose Desktop (JVM 17) | `Main`, `DesktopWorkspace` (`DesktopTabManager`, árvore + CRUD + `DirectoryTreeWatcher`, `filterQuickOpen`, PNG em `typora-user-images/`), `ImagePreview.desktop` |
 
-### Invariante de Roundtrip
+### Seu arquivo não é reformatado
 
 ```kotlin
 serialize(parse(texto)) == texto   // byte a byte, para qualquer entrada
 ```
 
-`MdParser.parse` particiona a entrada em fatias contíguas sem sobreposição cobrindo `DocState.leading` + `(source + trailing)` de cada `Block`. A invariante é garantida por construção e protegida por [`RoundtripTest`](core-md/src/test/kotlin/io/github/walterfr/jotmd/core/RoundtripTest.kt).
+Abrir e salvar sem editar devolve exatamente os mesmos bytes: o parser só fatia o texto original (`DocState.leading` + `source + trailing` de cada `Block`). Quem garante é o [`RoundtripTest`](core-md/src/test/kotlin/io/github/walterfr/jotmd/core/RoundtripTest.kt).
 
 ---
 
 ## Build, Testes e Desenvolvimento
 
+Guia de contribuição: [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ### Pré-requisitos
 - **JDK 17**
-- **Android SDK** (`compileSdk 35`, `minSdk 26`) para compilar `:app`
+- **Android SDK** (`compileSdk 35`): defina `ANDROID_HOME` ou crie `local.properties` na raiz com `sdk.dir=/caminho/do/sdk`
 
 ### Comandos
 
 ```bash
-# Rodar todas as suítes de teste JVM/unitários (:core-md, :editor, :app, :desktop) e gerar APK debug
-./gradlew test assembleDebug
+./gradlew test                  # testes JVM de todos os módulos (inclui o desktop)
+./gradlew :app:assembleDebug    # gera o APK debug
+./gradlew :app:installDebug     # instala no aparelho conectado via adb
 
-# Instalar APK debug via adb no aparelho Android conectado
-./gradlew :app:installDebug
+# só Android: -PandroidOnly=true deixa o :desktop fora do build
+./gradlew test :app:assembleDebug -PandroidOnly=true
 
-# Executar o aplicativo Windows / Compose Desktop diretamente
-./gradlew :desktop:run
+# roda o app desktop, opcionalmente abrindo um arquivo
+./gradlew :desktop:run --args="arquivo.md"
 
-# Empacotar distribuível e instaladores Windows (.msi / .exe / imagem portátil)
+# instaladores Windows (.msi / .exe / imagem portátil)
 ./gradlew :desktop:createDistributable :desktop:packageMsi :desktop:packageExe "-PdesktopPackageVersion=0.10.1"
 ```
 
-*(No PowerShell do Windows, use `.\gradlew.bat` e mantenha parâmetros `-P...=...` entre aspas.)*
+No PowerShell, use `.\gradlew.bat` e mantenha parâmetros `-P...=...` entre aspas.
+
+`:desktop:run` usa a mesma pasta de configuração do app instalado (`%APPDATA%\JotMD`: preferências, sessão e rascunhos). Para isolar:
+
+```powershell
+$env:APPDATA = "$env:TEMP\jotmd-dev"
+.\gradlew.bat --no-daemon :desktop:run --args="arquivo.md"
+```
+
+A variável vale até fechar esse terminal. `--no-daemon` evita reaproveitar um processo do Gradle com o ambiente antigo.
 
 ### Releases Automatizadas (CI/CD)
 Tags `v*` acionam [`.github/workflows/release.yml`](.github/workflows/release.yml):
@@ -170,6 +216,7 @@ O JotMD adota o [**Pride Versioning**](https://pridever.org/) (`PROUD.DEFAULT.SH
 
 ## Documentação Adicional
 
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — como compilar, testar e contribuir.
 - [`AGENTS.md`](AGENTS.md) — estado atual do projeto, módulos, regras de trabalho e armadilhas já resolvidas.
 - [`DESIGN.md`](DESIGN.md) — tokens visuais medidos no Typora, arquitetura de foco, CSS e matriz de paridade.
 - [`AI_CONTEXT.md`](AI_CONTEXT.md) — decisões originais de arquitetura e histórico de roadmap.

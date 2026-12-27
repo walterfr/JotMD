@@ -30,6 +30,12 @@ que esconde/revela por span conforme a posição do cursor — caro e instável 
 IME (Armadilha 4 do contexto). Decisão: ficar na aproximação por bloco em F2/F3,
 reavaliar em F6.
 
+Para reduzir o salto visual da aproximação (crítica de usuário novo, v0.10.1):
+o toque põe o cursor no ponto tocado (`ops/TapMapping.kt`, texto renderizado →
+fonte por alinhamento guloso) e parágrafo, título, lista e citação focados
+mantêm a fonte do corpo; só cerca, tabela, front matter, math, HTML e o modo
+código-fonte ficam em monoespaçada.
+
 ## Enter em listas e citações — observado no Typora
 
 Método: caixa-preta e inspeção com `morluto/rea`. Originalmente observado

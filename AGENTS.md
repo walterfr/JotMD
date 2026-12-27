@@ -276,6 +276,23 @@ Concluído em `v0.10.1` (`versionCode 19`):
   da largura natural (`tableColumnWidths` em `BlockParts.kt`; tabela larga rola) e disco da
   lista desenhado (~0.35em, centrado na 1ª linha) em vez do glifo `•`.
 
+Pós-`v0.10.1` (crítica de um agente "usuário novo", ainda sem release):
+
+- **Sem perda de dados:** alteração externa detectada por carimbo (mtime/tamanho; desktop
+  `DiskStamp`/`checkExternalChange` em `DesktopWorkspace.kt`, Android `FileStamp`/
+  `ExternalChangeException` em `FileSession.kt`) — aba limpa recarrega, aba com edição mostra
+  banner `Recarregar`/`Sobrescrever` e não grava; fechar aba sem arquivo com texto pergunta
+  Salvar/Descartar/Cancelar; desktop salva rascunhos sempre (independe de "Restaurar sessão"),
+  não fecha a janela se a gravação falhar e restaura a sessão mesmo abrindo `.md` pelo Explorer.
+- **Editor:** toque posiciona o cursor (`ops/TapMapping.kt`), bloco de texto focado mantém a fonte
+  do corpo, controles de tabela traduzidos e só com hover/tabela focada, semântica de botão na
+  toolbar, imagem ausente diz `Imagem não encontrada`.
+- **Busca e menus:** Enter/Shift+Enter navegam sem roubar o foco do campo; desktop mostra
+  substituir só com `Ctrl+H`, tooltips em `Aa`/`[ab]`/`.*` e atalhos nos menus; Nota Diária/Modelos
+  sem pasta explicam e oferecem escolher pasta. README com capturas/compilação e `CONTRIBUTING.md`.
+- Validado no desktop (perfil isolado via `$env:APPDATA`); falta validar no tablet (toque/IME,
+  banner de conflito no `ON_RESUME`, Enter do SwiftKey na busca).
+
 Validado no tablet (`TB361FU`, Android 16 via `adb`) e no Desktop Windows (ABNT/ABNT2):
 
 - **Tablet:** emoji `:rocket:`/`:smile:`/`:heart:`, menu `⋮` preserva foco (`Copiar como Markdown`

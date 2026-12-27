@@ -24,7 +24,7 @@ pré-visualização.
 - 5 temas, escolha de fonte, modo foco e máquina de escrever
 - Exporta HTML e PDF; importa HTML, DOCX e EPUB
 - Grava o seu arquivo byte a byte: nada é reformatado sem você pedir
-- Livre e de código aberto (MIT): https://github.com/walterfr/JotMD · também no F-Droid
+- Livre e de código aberto (MIT): https://github.com/walterfr/JotMD · em breve no F-Droid (em revisão)
 
 Grátis. Se ele for útil, considere uma doação.
 
@@ -39,6 +39,6 @@ experience: what you type is rendered in place, block by block, no preview pane.
 - 5 themes, font choice, focus and typewriter modes
 - Exports HTML and PDF; imports HTML, DOCX and EPUB
 - Saves your file byte for byte: nothing is reformatted unless you ask
-- Free and open source (MIT): https://github.com/walterfr/JotMD · also on F-Droid
+- Free and open source (MIT): https://github.com/walterfr/JotMD · coming soon to F-Droid (under review)
 
 Free. If it helps you, consider a donation.
