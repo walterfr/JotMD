@@ -1,0 +1,4 @@
+- Sem perda de dados: arquivo alterado por outro app é recarregado ou mostra Recarregar/Sobrescrever; fechar nota não salva pergunta antes.
+- Tocar no texto põe o cursor onde você tocou; o bloco em edição mantém a fonte do texto.
+- Enter na busca vai para a próxima ocorrência; Nota Diária e Modelos explicam quando falta a pasta.
+- Controles de tabela traduzidos e só ao editar a tabela; botões da barra acessíveis ao TalkBack.

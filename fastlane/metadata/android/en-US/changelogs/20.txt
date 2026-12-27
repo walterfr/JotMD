@@ -1,0 +1,4 @@
+- No data loss: a file changed by another app is reloaded or shows Reload/Overwrite; closing an unsaved note asks first.
+- Tapping text puts the cursor where you tapped; the block being edited keeps the body font.
+- Enter in search jumps to the next match; Daily Note and Templates explain when no folder is set.
+- Table controls translated and shown only while editing the table; toolbar buttons accessible to TalkBack.

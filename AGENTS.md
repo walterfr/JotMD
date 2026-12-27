@@ -276,7 +276,7 @@ Concluído em `v0.10.1` (`versionCode 19`):
   da largura natural (`tableColumnWidths` em `BlockParts.kt`; tabela larga rola) e disco da
   lista desenhado (~0.35em, centrado na 1ª linha) em vez do glifo `•`.
 
-Pós-`v0.10.1` (crítica de um agente "usuário novo", ainda sem release):
+Concluído em `v0.11.0` (`versionCode 20`, crítica de um agente "usuário novo"):
 
 - **Sem perda de dados:** alteração externa detectada por carimbo (mtime/tamanho; desktop
   `DiskStamp`/`checkExternalChange` em `DesktopWorkspace.kt`, Android `FileStamp`/
