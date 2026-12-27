@@ -153,6 +153,20 @@ private fun tableCells(line: String): List<String> {
     return content.split('|').map(String::trim)
 }
 
+/**
+ * Larguras das colunas da tabela ocupando [available] (`width: 100%` do Typora): a
+ * sobra vai para cada coluna na proporção da largura [natural]; o resto do
+ * arredondamento fica na última. Sem sobra, mantém a largura natural.
+ */
+fun tableColumnWidths(natural: List<Int>, available: Int): List<Int> {
+    val total = natural.sum()
+    val extra = available - total
+    if (extra <= 0 || total <= 0) return natural
+    val widths = natural.map { it + (extra.toLong() * it / total).toInt() }.toMutableList()
+    widths[widths.lastIndex] += available - widths.sum()
+    return widths
+}
+
 private fun List<String>.padTo(size: Int): List<String> =
     take(size).let { it + List(size - it.size) { "" } }
 

@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
@@ -672,22 +675,25 @@ private fun TableBlock(
         onCycleAlign != null
 
     val content: @Composable (Modifier) -> Unit = { rowModifier ->
-        // Coluna por coluna, não linha por linha: com `width(IntrinsicSize.Max)` a
-        // coluna tem a largura da célula mais larga, e as células preenchem essa
-        // largura. Célula com largura própria por linha (o que havia) desalinhava as
-        // colunas e deixava centro/direita sem efeito — visto no tablet.
-        Row(
-            rowModifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-        ) {
+        // Coluna por coluna, não linha por linha: cada coluna tem a largura da célula
+        // mais larga, e as células preenchem essa largura. Célula com largura própria
+        // por linha desalinhava as colunas e deixava centro/direita sem efeito.
+        // Como `#write table { width: 100% }` do Typora: a sobra da linha é repartida
+        // entre as colunas na proporção da largura natural; tabela mais larga que a
+        // coluna de texto mantém a largura natural e rola na horizontal.
+        BoxWithConstraints(rowModifier.fillMaxWidth()) {
+            val available = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+            val minColumn = with(LocalDensity.current) { 72.dp.roundToPx() }
+            Layout(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                content = {
             table.headers.indices.forEach { col ->
                 val align = when (table.alignments.getOrNull(col)) {
                     TableAlignment.CENTER -> TextAlign.Center
                     TableAlignment.RIGHT -> TextAlign.End
                     else -> TextAlign.Start
                 }
-                Column(Modifier.width(IntrinsicSize.Max).widthIn(min = 72.dp)) {
+                Column {
                     TableCell(
                         text = table.headers[col],
                         align = align,
@@ -712,6 +718,18 @@ private fun TableBlock(
                             searchRegex = searchRegex,
                         )
                     }
+                }
+            }
+                },
+            ) { measurables, _ ->
+                val widths = tableColumnWidths(
+                    natural = measurables.map { maxOf(it.maxIntrinsicWidth(Constraints.Infinity), minColumn) },
+                    available = available,
+                )
+                val placeables = measurables.mapIndexed { i, m -> m.measure(Constraints.fixedWidth(widths[i])) }
+                layout(widths.sum(), placeables.maxOfOrNull { it.height } ?: 0) {
+                    var x = 0
+                    placeables.forEach { it.place(x, 0); x += it.width }
                 }
             }
         }
