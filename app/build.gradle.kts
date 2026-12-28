@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.walterfr.jotmd"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 20
-        versionName = "0.11.0"
+        versionCode = 21
+        versionName = "0.11.1"
     }
 
     val releaseKeystorePath = System.getenv("KEYSTORE_PATH")
@@ -40,7 +40,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // CI assina com keystore via secrets (ou debug se USE_DEBUG_SIGNING=true); F-Droid constrói sem env vars.
             when {
                 hasReleaseKeystore -> signingConfig = signingConfigs.getByName("release")

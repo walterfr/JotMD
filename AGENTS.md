@@ -293,6 +293,11 @@ Concluído em `v0.11.0` (`versionCode 20`, crítica de um agente "usuário novo"
 - Validado no desktop (perfil isolado via `$env:APPDATA`); falta validar no tablet (toque/IME,
   banner de conflito no `ON_RESUME`, Enter do SwiftKey na busca).
 
+Concluído em `v0.11.1` (`versionCode 21`, revisão F-Droid MR `!59583`):
+
+- **core-md:** `isXIncludeAware`/`isExpandEntityReferences` protegidos em `runCatching` no `DocumentImport.kt` (corrige DOCX/EPUB no Android); `TextEncoding.kt` (`decodeTextPreservingEncoding`/`encodeTextPreservingCharset`, UTF-8 estrito + fallback `windows-1252` sem `U+FFFD`); `MdParser.kt` normaliza `\r\n`→`\n` com mapa de offsets mantendo roundtrip exato; `PdfExport.kt` ganha `exportToPdfWithReport` com `outlineHeading`, `pageFooter` e contagem de caracteres fora de WinAnsi.
+- **editor/app/desktop:** R8 (`isMinifyEnabled`/`isShrinkResources` + `proguard-rules.pro`) no `release`; preservação de charset em `FileSession`, `MainActivity` (inclusive rename) e `DesktopWorkspace`; aviso de caracteres fora de Latin-1 no PDF; i18n completo em `[TOC]` (título e vazio), rodapé do PDF e `sharedTextAction`; `BackHandler` fecha a gaveta em retrato; `AndroidNoteFindBar` em 2 linhas na busca.
+
 Validado no tablet (`TB361FU`, Android 16 via `adb`) e no Desktop Windows (ABNT/ABNT2):
 
 - **Tablet:** emoji `:rocket:`/`:smile:`/`:heart:`, menu `⋮` preserva foco (`Copiar como Markdown`

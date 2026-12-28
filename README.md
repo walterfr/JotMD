@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/walterfr/JotMD?label=Release)](https://github.com/walterfr/JotMD/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Pride Versioning](https://img.shields.io/badge/PrideVer-0.11.0-ff69b4)](https://pridever.org/)
+[![Pride Versioning](https://img.shields.io/badge/PrideVer-0.11.1-ff69b4)](https://pridever.org/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1.21-7F52FF.svg)](gradle/libs.versions.toml)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84.svg)](app/build.gradle.kts)
 [![Windows](https://img.shields.io/badge/Windows-Compose%20Desktop-0078D4.svg)](desktop/build.gradle.kts)
@@ -34,10 +34,10 @@ Baixe os instaladores e checksums (`SHA256SUMS.txt`) na página de [**GitHub Rel
 
 | Plataforma | Artefato | Observação |
 |---|---|---|
-| Android 8.0+ | `jotmd-android-0.11.0.apk` | Assinado via release CI; com atualização pelo próprio app (permissões de internet e de instalar pacotes) |
-| Windows (x64) | `jotmd-windows-0.11.0.msi` | Instalador Windows padrão (WiX) com associação `.md` |
-| Windows (x64) | `jotmd-windows-0.11.0-setup.exe` | Instalador executável com associação `.md` |
-| Windows (x64) | `jotmd-windows-0.11.0-portable.zip` | Versão portátil (extraia e execute `JotMD.exe`) |
+| Android 8.0+ | `jotmd-android-0.11.1.apk` | Assinado via release CI; com atualização pelo próprio app (permissões de internet e de instalar pacotes) |
+| Windows (x64) | `jotmd-windows-0.11.1.msi` | Instalador Windows padrão (WiX) com associação `.md` |
+| Windows (x64) | `jotmd-windows-0.11.1-setup.exe` | Instalador executável com associação `.md` |
+| Windows (x64) | `jotmd-windows-0.11.1-portable.zip` | Versão portátil (extraia e execute `JotMD.exe`) |
 
 **Atualizações:** o APK do GitHub/itch.io e o app de desktop consultam a API do GitHub ao abrir (desligável nas Preferências). O APK e a instalação MSI/EXE atualizam o próprio app; a versão portátil só abre a página do release. O build do F-Droid não tem rede.
 
@@ -185,7 +185,7 @@ Guia de contribuição: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 ./gradlew :desktop:run --args="arquivo.md"
 
 # instaladores Windows (.msi / .exe / imagem portátil)
-./gradlew :desktop:createDistributable :desktop:packageMsi :desktop:packageExe "-PdesktopPackageVersion=0.11.0"
+./gradlew :desktop:createDistributable :desktop:packageMsi :desktop:packageExe "-PdesktopPackageVersion=0.11.1"
 ```
 
 No PowerShell, use `.\gradlew.bat` e mantenha parâmetros `-P...=...` entre aspas.

@@ -1,0 +1,5 @@
+- Fixes DOCX and EPUB import on Android (XML parser compatibility).
+- Preserves non-UTF-8 file encodings (Latin-1/Windows-1252) when editing and saving.
+- Fixes blank-line paragraph parsing in CRLF files while preserving exact roundtrip.
+- Warns when PDF export replaces non-Latin-1 characters with '?'.
+- Enables R8 in release builds, widens the portrait Find bar, closes the drawer on Back, and localizes remaining Portuguese strings.

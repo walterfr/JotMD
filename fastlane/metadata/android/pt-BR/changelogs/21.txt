@@ -1,0 +1,5 @@
+- Corrige importação de DOCX e EPUB no Android (compatibilidade XML).
+- Preserva codificação de arquivos não-UTF-8 (Latin-1/Windows-1252) ao editar e salvar.
+- Corrige quebra de parágrafos em arquivos CRLF mantendo roundtrip exato.
+- Avisa quando o PDF substitui caracteres fora de Latin-1 por '?'.
+- Ativa R8 no build release, melhora a barra de busca em retrato, fecha a gaveta com o botão Voltar e traduz rótulos restantes em inglês.
