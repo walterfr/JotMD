@@ -64,12 +64,16 @@ fun <T> consumeIncomingEvent(
     handledSeq: Long,
 ): IncomingIntentEvent<T>? = if (current?.seq == handledSeq) null else current
 
-fun sharedTextAction(subject: String?, text: String?): IncomingAction.SharedText? {
+fun sharedTextAction(
+    subject: String?,
+    text: String?,
+    defaultUntitled: String = "Sem Título",
+): IncomingAction.SharedText? {
     if (text.isNullOrEmpty()) return null
     val title = subject
         ?.takeIf(String::isNotBlank)
         ?.let { sanitizeFileName(it, ensureMarkdownExtension = true) }
-        ?: "Sem Título.md"
+        ?: "$defaultUntitled.md"
     return IncomingAction.SharedText(title = title, text = text)
 }
 
@@ -97,7 +101,11 @@ fun classifyIncomingMimeOrName(mimeType: String?, fileName: String?): IncomingKi
  * Extrai a ação inicial de uma [Intent] (`VIEW`, `EDIT` ou `SEND`), usando
  * [resolver] quando disponível para obter `DISPLAY_NAME` real no SAF.
  */
-fun extractIncomingAction(intent: Intent?, resolver: ContentResolver?): IncomingAction? {
+fun extractIncomingAction(
+    intent: Intent?,
+    resolver: ContentResolver?,
+    defaultUntitled: String = "Sem Título",
+): IncomingAction? {
     if (intent == null) return null
     return when (intent.action) {
         Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
@@ -113,6 +121,7 @@ fun extractIncomingAction(intent: Intent?, resolver: ContentResolver?): Incoming
             return sharedTextAction(
                 subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
                 text = intent.getStringExtra(Intent.EXTRA_TEXT),
+                defaultUntitled = defaultUntitled,
             )
         }
 

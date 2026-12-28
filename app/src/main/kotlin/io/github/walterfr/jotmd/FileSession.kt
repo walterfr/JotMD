@@ -4,9 +4,12 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import io.github.walterfr.jotmd.core.DecodedText
+import io.github.walterfr.jotmd.core.decodeTextPreservingEncoding
+import io.github.walterfr.jotmd.core.encodeTextPreservingCharset
 import io.github.walterfr.jotmd.core.ensureFinalNewline
 import java.io.IOException
-import java.io.OutputStreamWriter
+import java.nio.charset.Charset
 
 /**
  * Nome de exibição do arquivo. `uri.lastPathSegment` num URI de DocumentsUI é um
@@ -60,8 +63,14 @@ internal fun isExternalChange(
 /** O arquivo foi alterado fora do app desde a última leitura/gravação: nada foi escrito. */
 class ExternalChangeException : IOException("arquivo alterado fora do app")
 
-/** Conteúdo lido do disco e o carimbo de antes da leitura. */
-class DiskSnapshot(val text: String, val stamp: FileStamp?)
+/** Conteúdo lido do disco, charset detectado e o carimbo de antes da leitura. */
+class DiskSnapshot(val text: String, val stamp: FileStamp?, val charset: Charset = Charsets.UTF_8)
+
+/** Lê o conteúdo de [uri] preservando o charset detectado (`UTF-8` ou `windows-1252`). */
+fun readDecodedText(resolver: ContentResolver, uri: Uri): DecodedText? =
+    runCatching {
+        resolver.openInputStream(uri)?.use { it.readBytes() }?.let(::decodeTextPreservingEncoding)
+    }.getOrNull()
 
 /**
  * Arquivo aberto por SAF e o último texto que sabemos estar nele.
@@ -69,7 +78,7 @@ class DiskSnapshot(val text: String, val stamp: FileStamp?)
  * [saveIfChanged] só escreve quando o texto difere do último gravado — abrir um
  * arquivo e não mexer nunca reescreve nada, e o autosave não regrava a cada
  * pausa se nada mudou. Usa modo `"rwt"` (com fallback para `"wt"` em provedores
- * que não aceitam `"rwt"`), grava UTF-8 explicitamente e chama `flush()`.
+ * que não aceitam `"rwt"`), grava no [charset] preservado do arquivo e chama `flush()`.
  */
 class FileSession(
     private val resolver: ContentResolver,
@@ -77,11 +86,13 @@ class FileSession(
     private var lastSaved: String,
     // Consultar antes de ler o conteúdo, para não perder uma mudança no meio da leitura.
     private var stamp: FileStamp? = fileStamp(resolver, uri),
+    private var charset: Charset = Charsets.UTF_8,
 ) {
-    private fun readText(): String? =
-        runCatching {
-            resolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-        }.getOrNull()
+    @get:Synchronized
+    val currentCharset: Charset
+        get() = charset
+
+    private fun readText(): String? = readDecodedText(resolver, uri)?.text
 
     @Synchronized
     fun isSaved(text: String): Boolean = text == lastSaved
@@ -89,19 +100,19 @@ class FileSession(
     @Synchronized
     fun readDisk(): DiskSnapshot? {
         val before = fileStamp(resolver, uri)
-        return readText()?.let { DiskSnapshot(it, before) }
+        return readDecodedText(resolver, uri)?.let { DiskSnapshot(it.text, before, it.charset) }
     }
 
     /** Conteúdo novo se o arquivo mudou fora do app (e dá para ler), senão nulo. */
     @Synchronized
     fun externalChange(): DiskSnapshot? {
         val current = fileStamp(resolver, uri)
-        var disk: String? = null
-        if (!isExternalChange(stamp, current, lastSaved) { readText().also { disk = it } }) {
+        var disk: DecodedText? = null
+        if (!isExternalChange(stamp, current, lastSaved) { readDecodedText(resolver, uri)?.also { disk = it }?.text }) {
             if (current != null) stamp = current
             return null
         }
-        return disk?.let { DiskSnapshot(it, current) }
+        return disk?.let { DiskSnapshot(it.text, current, it.charset) }
     }
 
     /** Passa a considerar [disk] como o conteúdo gravado (aba recarregada). */
@@ -109,6 +120,7 @@ class FileSession(
     fun accept(disk: DiskSnapshot) {
         lastSaved = disk.text
         stamp = disk.stamp
+        charset = disk.charset
     }
 
     /**
@@ -125,15 +137,15 @@ class FileSession(
             throw ExternalChangeException()
         }
         val bytes = if (insertFinalNewline) ensureFinalNewline(text) else text
+        val encoded = encodeTextPreservingCharset(bytes, charset)
         val out = runCatching { resolver.openOutputStream(uri, "rwt") }.getOrNull()
             ?: resolver.openOutputStream(uri, "wt")
             ?: error("sem stream de escrita: $uri")
         out.use { stream ->
-            OutputStreamWriter(stream, Charsets.UTF_8).use { writer ->
-                writer.write(bytes)
-                writer.flush()
-            }
+            stream.write(encoded.bytes)
+            stream.flush()
         }
+        charset = encoded.charset
         lastSaved = text
         stamp = fileStamp(resolver, uri)
         return true

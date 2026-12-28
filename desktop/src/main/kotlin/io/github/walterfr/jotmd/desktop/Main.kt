@@ -97,12 +97,13 @@ import io.github.walterfr.jotmd.core.contentFingerprint
 import io.github.walterfr.jotmd.core.convertLineEndings
 import io.github.walterfr.jotmd.core.currentOutlineEntry
 import io.github.walterfr.jotmd.core.detectLineEnding
+import io.github.walterfr.jotmd.core.decodeTextPreservingEncoding
 import io.github.walterfr.jotmd.core.docIndex
 import io.github.walterfr.jotmd.core.docRefsOf
 import io.github.walterfr.jotmd.core.docStatsOf
 import io.github.walterfr.jotmd.core.expandTemplate
 import io.github.walterfr.jotmd.core.exportToHtml
-import io.github.walterfr.jotmd.core.exportToPdf
+import io.github.walterfr.jotmd.core.exportToPdfWithReport
 import io.github.walterfr.jotmd.core.findInDocument
 import io.github.walterfr.jotmd.core.isValidSearchRegex
 import io.github.walterfr.jotmd.core.markdownToHtmlFragment
@@ -151,7 +152,6 @@ import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.io.FilenameFilter
 import java.net.URI
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
@@ -1057,12 +1057,22 @@ private fun DesktopShell(
                 defaultTitle = tab.title,
                 extensions = listOf(".pdf"),
             ) ?: return@onLaunch
-            val pdf = exportToPdf(tab.editorState.text(), tab.title)
+            val result = exportToPdfWithReport(
+                markdown = tab.editorState.text(),
+                title = tab.title,
+                outlineHeading = s.outline,
+                pageFooter = s::pdfPageFooter,
+            )
             val ok = runCatching {
-                withContext(Dispatchers.IO) { Files.write(chosen, pdf) }
+                withContext(Dispatchers.IO) { Files.write(chosen, result.bytes) }
             }.isSuccess
+            val okNotice = if (result.unsupportedCharCount > 0) {
+                s.pdfUnsupportedCharsWarning
+            } else {
+                "${s.pdfExported}: ${chosen.fileName}"
+            }
             showNotice(
-                if (ok) "${s.pdfExported}: ${chosen.fileName}" else s.exportError,
+                if (ok) okNotice else s.exportError,
                 isError = !ok,
             )
         }
@@ -1114,7 +1124,7 @@ private fun DesktopShell(
     fun createNoteFromTemplate(templatePath: Path, rawTitle: String) {
         onLaunch {
             val content = withContext(Dispatchers.IO) {
-                runCatching { Files.readString(templatePath, StandardCharsets.UTF_8) }.getOrNull()
+                runCatching { decodeTextPreservingEncoding(Files.readAllBytes(templatePath)).text }.getOrNull()
             }
             if (content == null) {
                 showNotice(s.saveError, isError = true)

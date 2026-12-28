@@ -224,6 +224,9 @@ data class JotStrings(
     val useRegex: String,
     private val replacedSuffix: String,
     private val renameFailedPrefix: String,
+    val pdfUnsupportedCharsWarning: String,
+    private val pageWord: String,
+    private val ofWord: String,
 ) {
     fun wordCountSummary(words: Int, chars: Int, minutes: Int): String =
         "$words ${this.words.lowercase()} · $chars ${characters.lowercase()} · $minutes min"
@@ -237,6 +240,8 @@ data class JotStrings(
     fun newNoteInTitle(parent: String): String = "$newNoteIn \"$parent\""
 
     fun deleteTitle(name: String): String = "$delete \"$name\""
+
+    fun pdfPageFooter(page: Int, total: Int): String = "$pageWord $page $ofWord $total"
 }
 
 val PtBrStrings = JotStrings(
@@ -449,6 +454,9 @@ val PtBrStrings = JotStrings(
     useRegex = "Expressão regular",
     replacedSuffix = "substituído(s)",
     renameFailedPrefix = "Não foi possível renomear",
+    pdfUnsupportedCharsWarning = "PDF exportado (caracteres fora de Latin-1 viraram '?')",
+    pageWord = "Página",
+    ofWord = "de",
 )
 
 val EnStrings = JotStrings(
@@ -661,6 +669,9 @@ val EnStrings = JotStrings(
     useRegex = "Regular expression",
     replacedSuffix = "replaced",
     renameFailedPrefix = "Could not rename",
+    pdfUnsupportedCharsWarning = "PDF exported (non-Latin-1 characters became '?')",
+    pageWord = "Page",
+    ofWord = "of",
 )
 
 object JotAboutInfo {

@@ -618,13 +618,13 @@ private fun TocBlock(
             .padding(12.dp),
     ) {
         BasicText(
-            AnnotatedString("Índices"),
+            AnnotatedString(LocalJotStrings.current.outline),
             style = bodyStyle.copy(fontWeight = FontWeight.Bold, color = MdTokens.headingText),
         )
         Spacer(Modifier.height(6.dp))
         if (outline.isEmpty()) {
             BasicText(
-                AnnotatedString("Sem títulos no documento"),
+                AnnotatedString(LocalJotStrings.current.noHeadings),
                 style = bodyStyle.copy(color = MdTokens.muted, fontSize = MdTokens.base * 0.9f),
             )
         } else {

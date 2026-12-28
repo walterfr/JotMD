@@ -36,22 +36,64 @@ fun parse(text: String, ids: BlockIdSource = BlockIdSource(), frontMatter: Boole
     }
     if (text.isEmpty()) return DocState(leading = "", blocks = emptyList())
 
-    val root = MarkdownParser(flavour).buildMarkdownTreeFromString(text)
+    if ("\r\n" !in text) {
+        val root = MarkdownParser(flavour).buildMarkdownTreeFromString(text)
+        val nodes = root.children.filterNot { it.isFiller }
+        if (nodes.isEmpty()) return DocState(leading = text, blocks = emptyList())
+        return mapBlocks(text, text, nodes, ids) { it }
+    }
+
+    val (lfText, lfToOrig) = normalizeCrlfWithMap(text)
+    val root = MarkdownParser(flavour).buildMarkdownTreeFromString(lfText)
     val nodes = root.children.filterNot { it.isFiller }
     if (nodes.isEmpty()) return DocState(leading = text, blocks = emptyList())
+    return mapBlocks(text, lfText, nodes, ids) { lfToOrig[it] }
+}
 
+private inline fun mapBlocks(
+    text: String,
+    parsedText: String,
+    nodes: List<ASTNode>,
+    ids: BlockIdSource,
+    mapOffset: (Int) -> Int,
+): DocState {
+    val len = parsedText.length
     val blocks = nodes.mapIndexed { i, node ->
-        val start = node.startOffset
-        val limit = (nodes.getOrNull(i + 1)?.startOffset ?: text.length).coerceAtLeast(start)
+        val start = node.startOffset.coerceIn(0, len)
+        val limit = (nodes.getOrNull(i + 1)?.startOffset ?: len).coerceIn(start, len)
         val end = node.endOffset.coerceIn(start, limit)
+        val origStart = mapOffset(start)
+        val origEnd = mapOffset(end)
+        val origLimit = mapOffset(limit)
         Block(
             id = ids.next(),
             type = node.type.toBlockType(),
-            source = text.substring(start, end),
-            trailing = text.substring(end, limit),
+            source = text.substring(origStart, origEnd),
+            trailing = text.substring(origEnd, origLimit),
         )
     }
-    return DocState(leading = text.substring(0, nodes.first().startOffset), blocks = blocks)
+    val firstStart = mapOffset(nodes.first().startOffset.coerceIn(0, len))
+    return DocState(leading = text.substring(0, firstStart), blocks = blocks)
+}
+
+private fun normalizeCrlfWithMap(text: String): Pair<String, IntArray> {
+    val sb = StringBuilder(text.length)
+    val map = IntArray(text.length + 1)
+    var outIdx = 0
+    var i = 0
+    while (i < text.length) {
+        map[outIdx++] = i
+        val ch = text[i]
+        if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') {
+            sb.append('\n')
+            i += 2
+        } else {
+            sb.append(ch)
+            i++
+        }
+    }
+    map[outIdx] = text.length
+    return sb.toString() to map.copyOf(outIdx + 1)
 }
 
 /**

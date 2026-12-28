@@ -29,20 +29,54 @@ private const val QUOTE_INDENT = 14f
 private val WIN_ANSI: Charset = Charset.forName("windows-1252")
 
 /**
- * Exporta [markdown] para um documento PDF 1.4 nativo em folha A4 (`595 x 842 pt`),
- * com tipografia inspirada no Typora, paginação automática e rodapé em todas as páginas.
+ * Resultado da exportação em PDF, incluindo a contagem de caracteres fora de WinAnsi
+ * substituídos por `'?'`.
  */
-fun exportToPdf(markdown: String, title: String = "Documento"): ByteArray {
+data class PdfExportResult(
+    val bytes: ByteArray,
+    val unsupportedCharCount: Int,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is PdfExportResult &&
+                bytes.contentEquals(other.bytes) &&
+                unsupportedCharCount == other.unsupportedCharCount
+            )
+
+    override fun hashCode(): Int = 31 * bytes.contentHashCode() + unsupportedCharCount
+}
+
+/**
+ * Exporta [markdown] para um documento PDF 1.4 nativo em folha A4 (`595 x 842 pt`),
+ * com tipografia inspirada no Typora, paginação automática, rodapé em todas as páginas
+ * e relatório de caracteres não suportados em WinAnsi.
+ */
+fun exportToPdfWithReport(
+    markdown: String,
+    title: String = "Documento",
+    outlineHeading: String = "Índices",
+    pageFooter: (page: Int, total: Int) -> String = { p, t -> "Página $p de $t" },
+): PdfExportResult {
     val doc = parse(markdown)
     val outline = outlineOf(doc)
     val refs = docRefsOf(doc)
-    val writer = PdfWriter(outline, refs)
+    val writer = PdfWriter(outline, refs, outlineHeading, pageFooter)
     for (block in doc.blocks) {
         writer.renderBlock(block, MARGIN_LEFT, CONTENT_WIDTH, quoteTextStyle = null)
     }
     writer.addFooters(title)
-    return writer.toByteArray(title)
+    return PdfExportResult(
+        bytes = writer.toByteArray(title),
+        unsupportedCharCount = writer.unsupportedCharCount,
+    )
 }
+
+/**
+ * Exporta [markdown] para um documento PDF 1.4 nativo em folha A4 (`595 x 842 pt`),
+ * com tipografia inspirada no Typora, paginação automática e rodapé em todas as páginas.
+ */
+fun exportToPdf(markdown: String, title: String = "Documento"): ByteArray =
+    exportToPdfWithReport(markdown, title).bytes
 
 private enum class PdfFont(val alias: String, val baseFont: String) {
     REGULAR("/F1", "Helvetica"),
@@ -100,10 +134,18 @@ private enum class PdfTableAlign { LEFT, CENTER, RIGHT }
 private class PdfWriter(
     private val outline: List<OutlineEntry> = emptyList(),
     private val refs: DocRefs = DocRefs.EMPTY,
+    private val outlineHeading: String = "Índices",
+    private val pageFooter: (page: Int, total: Int) -> String = { p, t -> "Página $p de $t" },
 ) {
     private val encoder: CharsetEncoder = WIN_ANSI.newEncoder()
         .onMalformedInput(CodingErrorAction.REPLACE)
         .onUnmappableCharacter(CodingErrorAction.REPLACE)
+
+    var unsupportedCharCount: Int = 0
+        private set
+
+    private fun norm(text: String): String =
+        normalizeForPdf(text, encoder) { unsupportedCharCount++ }
 
     private val pages = mutableListOf(StringBuilder())
     private var pageIndex = 0
@@ -161,7 +203,7 @@ private class PdfWriter(
     private fun renderToc(left: Float, availWidth: Float) {
         val titleHeight = 17f
         ensureLineSpace(titleHeight)
-        drawText(normalizeForPdf("Índices", encoder), left, y - 12f * 0.85f, PdfFont.BOLD, 12f, COLOR_DARK)
+        drawText(norm(outlineHeading), left, y - 12f * 0.85f, PdfFont.BOLD, 12f, COLOR_DARK)
         advanceY(titleHeight)
         if (outline.isNotEmpty()) {
             addGap(2f)
@@ -174,7 +216,7 @@ private class PdfWriter(
                 val entryWidth = (availWidth - indent).coerceAtLeast(40f)
                 val font = if (entry.level == 1) PdfFont.BOLD else PdfFont.REGULAR
                 val color = if (entry.level == 6) COLOR_MUTED else COLOR_DARK
-                val wrapped = wrapText(normalizeForPdf(entry.title, encoder), font, fontSize, entryWidth)
+                val wrapped = wrapText(norm(entry.title), font, fontSize, entryWidth)
                     .ifEmpty { listOf("") }
                 for (line in wrapped) {
                     ensureLineSpace(lineHeight)
@@ -188,7 +230,7 @@ private class PdfWriter(
 
     private fun renderMathBlock(expr: String, left: Float, availWidth: Float) {
         val ascii = asciiMathFallback(renderLatexToUnicode(expr))
-        val safe = normalizeForPdf(ascii, encoder)
+        val safe = norm(ascii)
         val fontSize = 11f
         val lineHeight = 15.5f
         val padX = 12f
@@ -225,7 +267,7 @@ private class PdfWriter(
         val wrapped = if (yaml.isEmpty()) {
             listOf("")
         } else {
-            wrapText(normalizeForPdf(yaml, encoder), PdfFont.MONO, fontSize, innerWidth, preserveIndent = true)
+            wrapText(norm(yaml), PdfFont.MONO, fontSize, innerWidth, preserveIndent = true)
         }
         val lines = wrapped.map { BoxLine(it, PdfFont.MONO, fontSize, lineHeight, COLOR_META_TEXT) }
         drawBoxedLines(lines, left, availWidth, COLOR_META_BG, padX, padY = 8f)
@@ -266,7 +308,7 @@ private class PdfWriter(
         if (y < START_Y) addGap(spaceBefore)
 
         val extraRule = if (level == 1 || level == 2) 6f else 0f
-        val wrapped = wrapText(normalizeForPdf(text, encoder), PdfFont.BOLD, fontSize, availWidth)
+        val wrapped = wrapText(norm(text), PdfFont.BOLD, fontSize, availWidth)
         if (wrapped.isEmpty() || (wrapped.size == 1 && wrapped[0].isEmpty())) {
             ensureLineSpace(lineHeight + extraRule)
             advanceY(lineHeight)
@@ -300,7 +342,7 @@ private class PdfWriter(
         if (alert != null) {
             val titleLineHeight = 16f
             ensureLineSpace(titleLineHeight)
-            drawText(normalizeForPdf(alert.kind.label, encoder), innerLeft, y - 11f * 0.85f, PdfFont.BOLD, 11f, barColor)
+            drawText(norm(alert.kind.label), innerLeft, y - 11f * 0.85f, PdfFont.BOLD, 11f, barColor)
             advanceY(titleLineHeight)
             if (alert.body.isNotEmpty()) {
                 addGap(2f)
@@ -390,7 +432,7 @@ private class PdfWriter(
         val fontSize = 11f
         val lineHeight = 16f
         val markerX = baseLeft + level * LIST_INDENT + 3f
-        val normMarker = normalizeForPdf(marker, encoder)
+        val normMarker = norm(marker)
         val markerWidth = measureWidth(normMarker, font, fontSize)
         val defaultTextX = baseLeft + (level + 1) * LIST_INDENT
         val textX = maxOf(defaultTextX, markerX + markerWidth + 4f)
@@ -421,7 +463,7 @@ private class PdfWriter(
                     val plain = buildString {
                         appendInlineChildren(part, ctx, emptySet(), softBreakAsSpace = true)
                     }.trim()
-                    val wrapped = wrapText(normalizeForPdf(plain, encoder), font, fontSize, textWidth)
+                    val wrapped = wrapText(norm(plain), font, fontSize, textWidth)
                     if (wrapped.isEmpty()) {
                         if (!markerDrawn) {
                             ensureLineSpace(lineHeight)
@@ -502,7 +544,7 @@ private class PdfWriter(
         val innerWidth = (availWidth - 2 * padX).coerceAtLeast(40f)
         val lines = buildList {
             if (lang != null) {
-                val safeLang = normalizeForPdf(lang, encoder)
+                val safeLang = norm(lang)
                 add(BoxLine(safeLang, PdfFont.REGULAR, 8.5f, 12f, COLOR_FOOTER))
             }
             val codeFontSize = 9.5f
@@ -510,7 +552,7 @@ private class PdfWriter(
             val wrappedCode = if (code.isEmpty()) {
                 listOf("")
             } else {
-                wrapText(normalizeForPdf(code, encoder), PdfFont.MONO, codeFontSize, innerWidth, preserveIndent = true)
+                wrapText(norm(code), PdfFont.MONO, codeFontSize, innerWidth, preserveIndent = true)
             }
             for (line in wrappedCode) {
                 add(BoxLine(line, PdfFont.MONO, codeFontSize, codeLineHeight, COLOR_DARK))
@@ -616,7 +658,7 @@ private class PdfWriter(
 
         fun prepareRow(cells: List<String>, font: PdfFont): Pair<List<List<String>>, Float> {
             val wrapped = cells.map { raw ->
-                val cleaned = normalizeForPdf(cleanInline(raw, refs), encoder)
+                val cleaned = norm(cleanInline(raw, refs))
                 wrapText(cleaned, font, fontSize, cellTextWidth).ifEmpty { listOf("") }
             }
             val maxLines = wrapped.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
@@ -692,8 +734,8 @@ private class PdfWriter(
         lineHeight: Float,
         color: Rgb,
     ) {
-        val norm = normalizeForPdf(text, encoder)
-        val wrapped = wrapText(norm, font, fontSize, availWidth)
+        val normText = norm(text)
+        val wrapped = wrapText(normText, font, fontSize, availWidth)
         if (wrapped.isEmpty() || (wrapped.size == 1 && wrapped[0].isEmpty())) return
         for (line in wrapped) {
             ensureLineSpace(lineHeight)
@@ -704,10 +746,10 @@ private class PdfWriter(
     }
 
     fun addFooters(title: String) {
-        val baseTitle = normalizeForPdf(title.replace('\r', ' ').replace('\n', ' ').trim(), encoder)
+        val baseTitle = norm(title.replace('\r', ' ').replace('\n', ' ').trim())
         val total = pages.size
         for (i in pages.indices) {
-            val suffix = normalizeForPdf(" - Página ${i + 1} de $total", encoder)
+            val suffix = norm(" - ${pageFooter(i + 1, total)}")
             val suffixWidth = measureWidth(suffix, PdfFont.REGULAR, 9f)
             val maxTitleWidth = (CONTENT_WIDTH - suffixWidth).coerceAtLeast(0f)
             val fittedTitle = truncateToWidth(baseTitle, PdfFont.REGULAR, 9f, maxTitleWidth)
@@ -881,7 +923,11 @@ private fun Float.fmtColor(): String {
  * Normaliza caracteres para WinAnsi (`windows-1252`), substituindo checkboxes
  * e mapeando code points não representáveis para `'?'`.
  */
-private fun normalizeForPdf(text: String, encoder: CharsetEncoder): String {
+private inline fun normalizeForPdf(
+    text: String,
+    encoder: CharsetEncoder,
+    onUnsupported: () -> Unit = {},
+): String {
     if (text.isEmpty()) return ""
     val sb = StringBuilder(text.length)
     var i = 0
@@ -900,7 +946,12 @@ private fun normalizeForPdf(text: String, encoder: CharsetEncoder): String {
             0x7F -> sb.append(' ')
             else -> {
                 val slice = text.substring(i, i + count)
-                if (encoder.canEncode(slice)) sb.append(slice) else sb.append('?')
+                if (encoder.canEncode(slice)) {
+                    sb.append(slice)
+                } else {
+                    onUnsupported()
+                    sb.append('?')
+                }
             }
         }
         i += count

@@ -118,7 +118,7 @@ import io.github.walterfr.jotmd.core.docRefsOf
 import io.github.walterfr.jotmd.core.docStatsOf
 import io.github.walterfr.jotmd.core.expandTemplate
 import io.github.walterfr.jotmd.core.exportToHtml
-import io.github.walterfr.jotmd.core.exportToPdf
+import io.github.walterfr.jotmd.core.exportToPdfWithReport
 import io.github.walterfr.jotmd.core.findInDocument
 import io.github.walterfr.jotmd.core.frontMatterOf
 import io.github.walterfr.jotmd.core.importDocumentBytes
@@ -464,17 +464,21 @@ private fun EditorHostScreen(
                     var stamp: FileStamp? = null
                     val loaded = withContext(Dispatchers.IO) {
                         stamp = fileStamp(context.contentResolver, uri)
-                        val content = runCatching {
-                            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        }.getOrNull() ?: return@withContext null
+                        val decoded = readDecodedText(context.contentResolver, uri) ?: return@withContext null
                         val name = displayName(context.contentResolver, uri) ?: s.untitled
-                        name to content
+                        name to decoded
                     } ?: continue
-                    val newSession = FileSession(context.contentResolver, uri, loaded.second, stamp)
+                    val newSession = FileSession(
+                        context.contentResolver,
+                        uri,
+                        loaded.second.text,
+                        stamp,
+                        loaded.second.charset,
+                    )
                     val created = tabManager.openOrFocus(
                         key = uriStr,
                         title = loaded.first,
-                        text = loaded.second,
+                        text = loaded.second.text,
                         session = newSession,
                         replaceInitialBlank = true,
                     )
@@ -858,8 +862,14 @@ private fun EditorHostScreen(
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         val tab = tabManager.activeTab
-        val pdf = exportToPdf(tab.editorState.text(), tab.title)
-        saveExportedUri(uri, s.pdfExported) { it.write(pdf) }
+        val result = exportToPdfWithReport(
+            markdown = tab.editorState.text(),
+            title = tab.title,
+            outlineHeading = s.outline,
+            pageFooter = s::pdfPageFooter,
+        )
+        val okNotice = if (result.unsupportedCharCount > 0) s.pdfUnsupportedCharsWarning else s.pdfExported
+        saveExportedUri(uri, okNotice) { it.write(result.bytes) }
     }
 
     val importDocLauncher = rememberLauncherForActivityResult(
@@ -913,11 +923,9 @@ private fun EditorHostScreen(
             var stamp: FileStamp? = null
             val loaded = withContext(Dispatchers.IO) {
                 stamp = fileStamp(context.contentResolver, uri)
-                val content = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                }.getOrNull() ?: return@withContext null
+                val decoded = readDecodedText(context.contentResolver, uri) ?: return@withContext null
                 val name = displayName(context.contentResolver, uri) ?: s.untitled
-                name to content
+                name to decoded
             }
             if (loaded == null) {
                 // Recente que não abre mais (apagado/sem permissão) sai da lista.
@@ -926,14 +934,14 @@ private fun EditorHostScreen(
                 notice = s.importError
                 return@launch
             }
-            val (name, text) = loaded
+            val (name, decoded) = loaded
             val current = tabManager.activeTab
             saveTabScroll(current)
             saveScrollPositions(prefs, scrollStore)
             // Não troca de arquivo se o anterior não gravou — senão o erro some da vista.
             if (!flushTab(current)) return@launch
-            val newSession = FileSession(context.contentResolver, uri, text, stamp)
-            val created = tabManager.openOrFocus(key, name, text, newSession, replaceInitialBlank = true)
+            val newSession = FileSession(context.contentResolver, uri, decoded.text, stamp, decoded.charset)
+            val created = tabManager.openOrFocus(key, name, decoded.text, newSession, replaceInitialBlank = true)
             created.editorState.applyPreferences(prefsState)
             rememberRecent(key, name)
             notice = null
@@ -944,7 +952,7 @@ private fun EditorHostScreen(
         val event = incomingEvent ?: return@LaunchedEffect
         try {
             val action = withContext(Dispatchers.IO) {
-                extractIncomingAction(event.payload, context.contentResolver)
+                extractIncomingAction(event.payload, context.contentResolver, defaultUntitled = s.untitled)
             } ?: return@LaunchedEffect
             openedExternally = true
             when (action) {
@@ -1078,6 +1086,9 @@ private fun EditorHostScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var tabletSidebarOpen by remember { mutableStateOf(true) }
     var isTabletSidebar by remember { mutableStateOf(false) }
+    BackHandler(enabled = !isTabletSidebar && drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
     var drawerTab by remember { mutableStateOf(DrawerTab.FILES) }
     var fileDialog by remember { mutableStateOf<FileDialogState?>(null) }
 
@@ -1341,9 +1352,7 @@ private fun EditorHostScreen(
         scope.launch {
             val templateUri = DocumentsContract.buildDocumentUriUsingTree(r, templateNode.docId)
             val templateText = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(templateUri)?.bufferedReader()?.use { it.readText() }
-                }.getOrNull()
+                readDecodedText(context.contentResolver, templateUri)?.text
             }
             if (templateText == null) {
                 notice = s.importError
@@ -2159,6 +2168,7 @@ private fun EditorHostScreen(
                                                 context.contentResolver,
                                                 newUri,
                                                 lastSaved = tab.editorState.text(),
+                                                charset = tab.session?.currentCharset ?: Charsets.UTF_8,
                                             ),
                                             title = newNode.name,
                                         )
@@ -2185,6 +2195,7 @@ private fun EditorHostScreen(
                                                 context.contentResolver,
                                                 newUri,
                                                 lastSaved = matchingTab.editorState.text(),
+                                                charset = matchingTab.session?.currentCharset ?: Charsets.UTF_8,
                                             ),
                                             title = renamed.name,
                                         )
@@ -3488,17 +3499,12 @@ private fun AndroidNoteFindBar(
                             }
                         },
                 )
-                FindOptionChip(label = "Aa", active = caseSensitive, onClick = onToggleCaseSensitive)
-                FindOptionChip(label = "[ab]", active = wholeWord, onClick = onToggleWholeWord)
-                FindOptionChip(label = ".*", active = regex, onClick = onToggleRegex)
                 Text(
                     counter,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                CompactFindButton(label = "↑", enabled = matchCount > 0, onClick = onPrev, description = s.findPrevious)
-                CompactFindButton(label = "↓", enabled = matchCount > 0, onClick = onNext, description = s.findNext)
                 CompactFindButton(label = "×", enabled = true, onClick = onClose)
             }
             if (!regexValid) {
@@ -3508,6 +3514,19 @@ private fun AndroidNoteFindBar(
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(start = 4.dp, top = 2.dp),
                 )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                FindOptionChip(label = "Aa", active = caseSensitive, onClick = onToggleCaseSensitive)
+                FindOptionChip(label = "[ab]", active = wholeWord, onClick = onToggleWholeWord)
+                FindOptionChip(label = ".*", active = regex, onClick = onToggleRegex)
+                Spacer(Modifier.weight(1f))
+                CompactFindButton(label = "↑", enabled = matchCount > 0, onClick = onPrev, description = s.findPrevious)
+                CompactFindButton(label = "↓", enabled = matchCount > 0, onClick = onNext, description = s.findNext)
             }
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -7,7 +7,9 @@ import io.github.walterfr.jotmd.core.DraftRepository
 import io.github.walterfr.jotmd.core.DraftSnapshot
 import io.github.walterfr.jotmd.core.dailyNoteFilename
 import io.github.walterfr.jotmd.core.dailyNoteInitialContent
+import io.github.walterfr.jotmd.core.decodeTextPreservingEncoding
 import io.github.walterfr.jotmd.core.docIndex
+import io.github.walterfr.jotmd.core.encodeTextPreservingCharset
 import io.github.walterfr.jotmd.core.ensureFinalNewline
 import io.github.walterfr.jotmd.core.importDocumentBytes
 import io.github.walterfr.jotmd.core.parseFavorites
@@ -28,7 +30,9 @@ import java.awt.image.BufferedImage
 import java.awt.image.RenderedImage
 import java.io.IOException
 import java.io.StringWriter
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.ClosedWatchServiceException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystems
@@ -37,6 +41,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardWatchEventKinds
 import java.nio.file.WatchKey
 import java.nio.file.WatchService
@@ -60,6 +65,7 @@ class DesktopTab(
     lastSaved: String? = null,
     saveFailed: Boolean = false,
     draftId: String? = null,
+    var charset: Charset = StandardCharsets.UTF_8,
 ) {
     var file: Path? by mutableStateOf(file)
     var title: String by mutableStateOf(title)
@@ -86,6 +92,37 @@ fun diskStampOf(path: Path): DiskStamp? = runCatching {
     DiskStamp(attrs.lastModifiedTime().toMillis(), attrs.size())
 }.getOrNull()
 
+private fun writeBytesAtomic(path: Path, bytes: ByteArray) {
+    val parent = path.toAbsolutePath().parent
+    if (parent != null) Files.createDirectories(parent)
+
+    val dir = parent ?: Path.of(".")
+    val baseName = path.fileName?.toString() ?: "file"
+    val tid = Thread.currentThread().id
+    val tmp = dir.resolve(".$baseName.tmp.$tid.${System.nanoTime()}")
+
+    try {
+        Files.write(tmp, bytes)
+        try {
+            Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        runCatching { Files.deleteIfExists(tmp) }
+    }
+}
+
+private fun writeTabContentAtomic(path: Path, content: String, charset: Charset): Charset {
+    if (charset == StandardCharsets.UTF_8) {
+        writeTextAtomic(path, content)
+        return StandardCharsets.UTF_8
+    }
+    val encoded = encodeTextPreservingCharset(content, charset)
+    writeBytesAtomic(path, encoded.bytes)
+    return encoded.charset
+}
+
 /**
  * `true` se o arquivo de [tab] tem conteúdo que o app não conhece. O arquivo só é lido quando o
  * carimbo muda; se o conteúdo for o mesmo (ex.: só o mtime mudou), apenas atualiza o carimbo.
@@ -96,7 +133,7 @@ private fun changedOnDisk(tab: DesktopTab, path: Path, finalNewline: Boolean): B
     if (!Files.isRegularFile(path)) return false
     val stamp = diskStampOf(path) ?: return false
     if (stamp == known) return false
-    val disk = runCatching { Files.readString(path, StandardCharsets.UTF_8) }.getOrNull() ?: return true
+    val disk = runCatching { decodeTextPreservingEncoding(Files.readAllBytes(path)).text }.getOrNull() ?: return true
     val ours = listOfNotNull(tab.lastSaved, tab.editorState.text())
     if (ours.any { disk == it || (finalNewline && disk == ensureFinalNewline(it)) }) {
         tab.diskStamp = stamp
@@ -109,9 +146,10 @@ private fun changedOnDisk(tab: DesktopTab, path: Path, finalNewline: Boolean): B
 fun reloadFromDisk(tab: DesktopTab): Boolean {
     val path = tab.file ?: return false
     val stamp = diskStampOf(path)
-    val text = runCatching { Files.readString(path, StandardCharsets.UTF_8) }.getOrNull() ?: return false
-    tab.editorState.load(text)
-    tab.lastSaved = text
+    val decoded = runCatching { decodeTextPreservingEncoding(Files.readAllBytes(path)) }.getOrNull() ?: return false
+    tab.editorState.load(decoded.text)
+    tab.lastSaved = decoded.text
+    tab.charset = decoded.charset
     tab.diskStamp = stamp
     tab.externalConflict = false
     tab.saveFailed = false
@@ -155,7 +193,8 @@ fun saveTabIfChanged(tab: DesktopTab, finalNewline: Boolean = false, overwrite: 
         return false
     }
     return try {
-        writeTextAtomic(path, if (finalNewline) ensureFinalNewline(current) else current)
+        val toWrite = if (finalNewline) ensureFinalNewline(current) else current
+        tab.charset = writeTabContentAtomic(path, toWrite, tab.charset)
         tab.lastSaved = current
         tab.diskStamp = diskStampOf(path)
         tab.externalConflict = false
@@ -222,8 +261,8 @@ class DesktopTabManager {
         }
         // Carimbo antes da leitura: mudança durante a leitura ainda é detectada.
         val stamp = diskStampOf(normalized)
-        val text = try {
-            Files.readString(normalized, StandardCharsets.UTF_8)
+        val decoded = try {
+            decodeTextPreservingEncoding(Files.readAllBytes(normalized))
         } catch (_: Exception) {
             return null
         }
@@ -231,8 +270,9 @@ class DesktopTabManager {
             id = nextId++,
             file = normalized,
             title = normalized.fileName?.toString() ?: normalized.toString(),
-            editorState = EditorState(text),
-            lastSaved = text,
+            editorState = EditorState(decoded.text),
+            lastSaved = decoded.text,
+            charset = decoded.charset,
         )
         tab.diskStamp = stamp
         tabs = tabs + tab
@@ -289,7 +329,8 @@ class DesktopTabManager {
         val normalized = targetPath.toAbsolutePath().normalize()
         val current = tab.editorState.text()
         return try {
-            writeTextAtomic(normalized, if (insertFinalNewline) ensureFinalNewline(current) else current)
+            val toWrite = if (insertFinalNewline) ensureFinalNewline(current) else current
+            tab.charset = writeTabContentAtomic(normalized, toWrite, tab.charset)
             tab.file = normalized
             tab.title = normalized.fileName?.toString() ?: normalized.toString()
             tab.lastSaved = current
@@ -620,7 +661,7 @@ fun searchDesktopFiles(root: Path, query: String, limit: Int = 50): List<Desktop
         if (hits.size >= limit) break
         val size = runCatching { Files.size(entry.path) }.getOrNull() ?: continue
         if (size > MAX_SEARCH_FILE_BYTES) continue
-        val content = runCatching { Files.readString(entry.path, StandardCharsets.UTF_8) }.getOrNull() ?: continue
+        val content = runCatching { decodeTextPreservingEncoding(Files.readAllBytes(entry.path)).text }.getOrNull() ?: continue
         buildSearchHit(entry.path, entry.name, entry.relativePath, content, terms)?.let(hits::add)
     }
     return hits
@@ -677,7 +718,7 @@ fun searchDesktopWorkspace(
             if (normEntry in openFilePaths) continue
             val size = runCatching { Files.size(entry.path) }.getOrNull() ?: continue
             if (size > MAX_SEARCH_FILE_BYTES) continue
-            val content = runCatching { Files.readString(entry.path, StandardCharsets.UTF_8) }.getOrNull() ?: continue
+            val content = runCatching { decodeTextPreservingEncoding(Files.readAllBytes(entry.path)).text }.getOrNull() ?: continue
             buildSearchHit(entry.path, entry.name, entry.relativePath, content, terms)?.let(hits::add)
         }
     }

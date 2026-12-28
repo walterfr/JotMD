@@ -164,8 +164,8 @@ private fun normalizeZipPath(rawPath: String): String? {
 
 private fun parseSecureXml(bytes: ByteArray) = DocumentBuilderFactory.newInstance().apply {
     isNamespaceAware = true
-    isXIncludeAware = false
-    isExpandEntityReferences = false
+    runCatching { isXIncludeAware = false }
+    runCatching { isExpandEntityReferences = false }
     runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
     runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
     runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
