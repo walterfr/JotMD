@@ -357,6 +357,7 @@ private fun EditorHostScreen(
     var showRecentDialog by remember { mutableStateOf(false) }
     var showTemplatesDialog by remember { mutableStateOf(false) }
     var showNeedFolderDialog by remember { mutableStateOf(false) }
+    var showPdfCharsWarning by remember { mutableStateOf(false) }
     // Fechar aba sem arquivo: a que espera a resposta do diálogo e a que fecha depois do "Salvar como...".
     var pendingCloseId by remember { mutableStateOf<Long?>(null) }
     var closeAfterSaveId by remember { mutableStateOf<Long?>(null) }
@@ -836,7 +837,7 @@ private fun EditorHostScreen(
         scope.launch { listStates[activeTab.id]?.animateScrollToItem(match.blockIndex) }
     }
 
-    fun saveExportedUri(uri: Uri, successNotice: String, write: (java.io.OutputStream) -> Unit) {
+    fun saveExportedUri(uri: Uri, successNotice: String, onSuccess: () -> Unit = {}, write: (java.io.OutputStream) -> Unit) {
         scope.launch {
             val ok = runCatching {
                 withContext(Dispatchers.IO) {
@@ -845,6 +846,7 @@ private fun EditorHostScreen(
                 }
             }.isSuccess
             notice = if (ok) successNotice else s.exportError
+            if (ok) onSuccess()
         }
     }
 
@@ -868,8 +870,12 @@ private fun EditorHostScreen(
             outlineHeading = s.outline,
             pageFooter = s::pdfPageFooter,
         )
-        val okNotice = if (result.unsupportedCharCount > 0) s.pdfUnsupportedCharsWarning else s.pdfExported
-        saveExportedUri(uri, okNotice) { it.write(result.bytes) }
+        // Aviso em diálogo: no título da barra ele aparecia cortado ("PDF exp…").
+        saveExportedUri(
+            uri,
+            s.pdfExported,
+            onSuccess = { if (result.unsupportedCharCount > 0) showPdfCharsWarning = true },
+        ) { it.write(result.bytes) }
     }
 
     val importDocLauncher = rememberLauncherForActivityResult(
@@ -2354,6 +2360,13 @@ private fun EditorHostScreen(
         )
     }
 
+    if (showPdfCharsWarning) {
+        AlertDialog(
+            onDismissRequest = { showPdfCharsWarning = false },
+            text = { Text(s.pdfUnsupportedCharsWarning) },
+            confirmButton = { TextButton(onClick = { showPdfCharsWarning = false }) { Text(s.close) } },
+        )
+    }
     if (showNeedFolderDialog) {
         AlertDialog(
             onDismissRequest = { showNeedFolderDialog = false },

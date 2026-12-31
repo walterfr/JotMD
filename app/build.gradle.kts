@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.walterfr.jotmd"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 21
-        versionName = "0.11.1"
+        versionCode = 22
+        versionName = "0.11.2"
     }
 
     val releaseKeystorePath = System.getenv("KEYSTORE_PATH")

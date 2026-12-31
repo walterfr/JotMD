@@ -1,0 +1,3 @@
+- Aviso do PDF sobre caracteres substituídos agora aparece num diálogo, não mais cortado no título.
+- Enter em arquivos CRLF mantém o final de linha CRLF (sem LF misturado).
+- Título logo depois de um BOM UTF-8 agora é reconhecido como título.

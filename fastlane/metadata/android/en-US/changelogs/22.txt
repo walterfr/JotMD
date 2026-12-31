@@ -1,0 +1,3 @@
+- PDF export warning about replaced characters now appears in a dialog instead of a cut-off title.
+- Enter in CRLF files keeps CRLF line endings (no mixed LF).
+- A heading right after a UTF-8 BOM is now recognized as a heading.

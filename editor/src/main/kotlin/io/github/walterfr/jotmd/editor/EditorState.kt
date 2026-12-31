@@ -119,7 +119,7 @@ class EditorState(initialText: String = "") {
         if (index < 0) return false
         recordUndoCheckpoint(force = true)
         val block = doc.blocks[index]
-        val sep = if (block.trailing.contains("\n\n") || block.trailing.contains("\r\n\r\n")) block.trailing else "\n\n"
+        val sep = if (block.trailing.contains("\n\n") || block.trailing.contains("\r\n\r\n")) block.trailing else blankLine()
         val replacement = if (before) {
             listOf(Block(ids.next(), BlockType.PARAGRAPH, "", sep), block)
         } else {
@@ -214,6 +214,10 @@ class EditorState(initialText: String = "") {
         searchHighlightRegex = false
         activeSearchMatch = null
     }
+
+    /** Linha em branco entre blocos novos, no final de linha do documento (CRLF não ganha `\n` solto). */
+    private fun blankLine(): String =
+        if (doc.blocks.any { "\r\n" in it.trailing || "\r\n" in it.source }) "\r\n\r\n" else "\n\n"
 
     /** Documento inteiro como texto, byte a byte — o que vai pro arquivo ao gravar. */
     fun text(): String = serialize(doc)
@@ -604,7 +608,7 @@ class EditorState(initialText: String = "") {
                     // Só havia o item vazio: a própria estrutura vira o parágrafo.
                     listOf(paragraph)
                 } else {
-                    listOf(block.copy(source = r.text, trailing = "\n\n"), paragraph)
+                    listOf(block.copy(source = r.text, trailing = blankLine()), paragraph)
                 }
                 doc = doc.copy(blocks = doc.blocks.subList(0, index) + replacement + doc.blocks.subList(index + 1, doc.blocks.size))
                 focusedId = paragraph.id
@@ -635,7 +639,7 @@ class EditorState(initialText: String = "") {
 
         recordUndoCheckpoint()
 
-        val (rawBefore, rawAfter) = splitAt(doc.blocks[index], offset, ids)
+        val (rawBefore, rawAfter) = splitAt(doc.blocks[index], offset, ids, blankLine())
         var before = rawBefore
         var after = rawAfter
         var splitCursor = 0
@@ -706,7 +710,7 @@ class EditorState(initialText: String = "") {
 
         recordUndoCheckpoint()
         val cleaned = if (text.length > 8) text.removeSuffix("\n\n---") + "\n---" else text
-        val updatedFm = block.copy(source = cleaned, trailing = "\n\n")
+        val updatedFm = block.copy(source = cleaned, trailing = blankLine())
         val paragraph = Block(ids.next(), BlockType.PARAGRAPH, "", block.trailing)
         doc = doc.copy(
             blocks = doc.blocks.subList(0, index) + listOf(updatedFm, paragraph) + doc.blocks.subList(index + 1, doc.blocks.size),
@@ -942,7 +946,7 @@ class EditorState(initialText: String = "") {
                 val sep = if (last.trailing.contains("\n\n") || last.trailing.contains("\r\n\r\n")) {
                     last.trailing
                 } else {
-                    "\n\n"
+                    blankLine()
                 }
                 doc = doc.copy(blocks = doc.blocks.dropLast(1) + last.copy(trailing = sep) + newTable)
             }
@@ -961,7 +965,7 @@ class EditorState(initialText: String = "") {
 
         if (block.type == BlockType.FRONT_MATTER || block.type == BlockType.CODE_FENCE) {
             val tableBlock = Block(ids.next(), BlockType.TABLE, tableMd, block.trailing)
-            val updatedBlock = block.copy(trailing = "\n\n")
+            val updatedBlock = block.copy(trailing = blankLine())
             doc = doc.copy(
                 blocks = doc.blocks.subList(0, index) +
                     listOf(updatedBlock, tableBlock) +
@@ -980,12 +984,12 @@ class EditorState(initialText: String = "") {
             id = tableId,
             type = BlockType.TABLE,
             source = tableMd,
-            trailing = if (after.isEmpty()) block.trailing else "\n\n",
+            trailing = if (after.isEmpty()) block.trailing else blankLine(),
         )
         val replacement = buildList {
             if (before.isNotEmpty()) {
                 val beforeType = parse(before, frontMatter = false).blocks.firstOrNull()?.type ?: block.type
-                add(block.copy(type = beforeType, source = before, trailing = "\n\n"))
+                add(block.copy(type = beforeType, source = before, trailing = blankLine()))
             }
             add(tableBlock)
             if (after.isNotEmpty()) {
@@ -1024,7 +1028,7 @@ class EditorState(initialText: String = "") {
                 val sep = if (last.trailing.contains("\n\n") || last.trailing.contains("\r\n\r\n")) {
                     last.trailing
                 } else {
-                    "\n\n"
+                    blankLine()
                 }
                 doc = doc.copy(blocks = doc.blocks.dropLast(1) + last.copy(trailing = sep) + inserted)
             }

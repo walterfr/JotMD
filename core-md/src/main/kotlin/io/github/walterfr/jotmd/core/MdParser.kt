@@ -34,6 +34,11 @@ fun parse(text: String, ids: BlockIdSource = BlockIdSource(), frontMatter: Boole
             blocks = listOf(head.copy(trailing = rest.leading)) + rest.blocks,
         )
     }
+    if (bomOffset == 1) {
+        // BOM antes de conteúdo comum: fica em `leading`, senão `\uFEFF# título` viraria parágrafo.
+        val rest = parse(text.substring(1), ids, frontMatter = false)
+        return rest.copy(leading = "\uFEFF" + rest.leading)
+    }
     if (text.isEmpty()) return DocState(leading = "", blocks = emptyList())
 
     if ("\r\n" !in text) {

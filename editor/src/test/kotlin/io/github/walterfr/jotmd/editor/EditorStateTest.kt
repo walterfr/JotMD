@@ -178,6 +178,16 @@ class EditorStateTest {
     }
 
     @Test
+    fun `splitAtCursor em arquivo CRLF separa com CRLF, sem LF solto`() {
+        val s = EditorState("um dois\r\n\r\ntres\r\n")
+        s.focus(s.doc.blocks[0])
+        s.edit(TextFieldValue("um dois", TextRange(2)))
+        s.splitAtCursor()
+        s.edit(TextFieldValue("X dois", TextRange(1)))
+        assertEquals("um\r\n\r\nX dois\r\n\r\ntres\r\n", s.text())
+    }
+
+    @Test
     fun `splitAtCursor no fim do texto cria bloco vazio, não pula pro próximo bloco existente`() {
         // Enter no fim de "um" — bug real pego no tablet: reparse descarta o
         // bloco "after" vazio (parse() nunca cria bloco de texto vazio), e sem

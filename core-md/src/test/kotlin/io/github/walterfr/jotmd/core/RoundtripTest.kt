@@ -123,6 +123,15 @@ class RoundtripTest {
     }
 
     @Test
+    fun `BOM antes de titulo fica em leading e o titulo continua titulo`() {
+        val withBom = "\uFEFF# BOM file\r\n\r\ntexto\r\n"
+        val doc = parse(withBom)
+        assertEquals("\uFEFF", doc.leading)
+        assertEquals(listOf(BlockType.HEADING, BlockType.PARAGRAPH), doc.blocks.map { it.type })
+        assertEquals(withBom, serialize(doc))
+    }
+
+    @Test
     fun `front matter com BOM UTF-8 reconhece bloco e preserva BOM no roundtrip`() {
         val withBom = "\uFEFF---\ntitle: x\n---\n\n# Título\n"
         val doc = parse(withBom)

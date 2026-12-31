@@ -17,11 +17,11 @@ import io.github.walterfr.jotmd.core.parse
  * fosse reparseado — CommonMark exige linha em branco pra separar blocos de
  * topo. `after` herda o `trailing` original do bloco cortado.
  */
-fun splitAt(block: Block, offset: Int, ids: BlockIdSource): Pair<Block, Block> {
+fun splitAt(block: Block, offset: Int, ids: BlockIdSource, blankLine: String = "\n\n"): Pair<Block, Block> {
     require(offset in 0..block.source.length) { "offset $offset fora de 0..${block.source.length}" }
     val beforeText = block.source.substring(0, offset)
     val afterText = block.source.substring(offset)
-    return Block(ids.next(), typeOfOrElse(beforeText, block.type), beforeText, "\n\n") to
+    return Block(ids.next(), typeOfOrElse(beforeText, block.type), beforeText, blankLine) to
         Block(ids.next(), typeOfOrElse(afterText, block.type), afterText, block.trailing)
 }
 

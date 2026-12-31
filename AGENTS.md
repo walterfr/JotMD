@@ -298,6 +298,13 @@ Concluído em `v0.11.1` (`versionCode 21`, revisão F-Droid MR `!59583`):
 - **core-md:** `isXIncludeAware`/`isExpandEntityReferences` protegidos em `runCatching` no `DocumentImport.kt` (corrige DOCX/EPUB no Android); `TextEncoding.kt` (`decodeTextPreservingEncoding`/`encodeTextPreservingCharset`, UTF-8 estrito + fallback `windows-1252` sem `U+FFFD`); `MdParser.kt` normaliza `\r\n`→`\n` com mapa de offsets mantendo roundtrip exato; `PdfExport.kt` ganha `exportToPdfWithReport` com `outlineHeading`, `pageFooter` e contagem de caracteres fora de WinAnsi.
 - **editor/app/desktop:** R8 (`isMinifyEnabled`/`isShrinkResources` + `proguard-rules.pro`) no `release`; preservação de charset em `FileSession`, `MainActivity` (inclusive rename) e `DesktopWorkspace`; aviso de caracteres fora de Latin-1 no PDF; i18n completo em `[TOC]` (título e vazio), rodapé do PDF e `sharedTextAction`; `BackHandler` fecha a gaveta em retrato; `AndroidNoteFindBar` em 2 linhas na busca.
 
+Concluído em `v0.11.2` (`versionCode 22`, 2ª revisão F-Droid MR `!59583`):
+
+- Aviso de caracteres fora de Latin-1 no PDF em `AlertDialog` no Android (no título aparecia cortado);
+  `EditorState.blankLine()` usa `\r\n\r\n` entre blocos novos em documento CRLF (`splitAt` ganhou
+  o parâmetro `blankLine`); `MdParser.parse` guarda BOM em `leading` também sem front matter
+  (`\uFEFF# título` volta a ser título).
+
 Validado no tablet (`TB361FU`, Android 16 via `adb`) e no Desktop Windows (ABNT/ABNT2):
 
 - **Tablet:** emoji `:rocket:`/`:smile:`/`:heart:`, menu `⋮` preserva foco (`Copiar como Markdown`
@@ -312,6 +319,12 @@ Pendente:
 
 - winget: `scripts/winget-manifest.ps1 -Version X` gera e valida os manifestos de `walterfr.JotMD` a partir do release (sem baixar o MSI); 1ª versão (0.7.1) enviada no PR microsoft/winget-pkgs#498563, as seguintes pelo job `winget` (`winget-releaser`, secret `WINGET_TOKEN`). MSI passa a criar Menu Iniciar + atalho a partir da v0.7.1.
 - Acompanhar aprovação/merge do MR `!59583` no `fdroiddata` (`fdroid/io.github.walterfr.jotmd.yml` → `metadata/io.github.walterfr.jotmd.yml`).
+- Obtainium: pedir inclusão na lista `ImranR98/apps.obtainium.imranr.dev` só a partir de 2027-04-08 e com ≥ 100 estrelas (regras do repo).
+- Ideias do Codaro (`marteen-brz/Codaro`, GPL-3.0: só ideias, nunca código). Valem:
+  **página de Tarefas** (todas as `- [ ]` da pasta, agrupadas por nota, via `DocIndex`/`Scan`) e
+  **lixeira de 7 dias + versões anteriores** de cada nota (cópias em pasta privada do app, não na
+  pasta do usuário; hoje excluir na árvore apaga direto). Talvez: realce de cerca ` ```diff ` e
+  numeração a partir de `start=N` com linhas destacadas; `Ctrl+K` juntando Quick Open e comandos.
 
 ## Armadilhas já pagas (não repetir)
 
