@@ -1,4 +1,4 @@
-# Gera os manifestos do winget (schema 1.6) para uma versão já publicada no GitHub
+# Gera os manifestos do winget (schema 1.28) para uma versão já publicada no GitHub
 # Releases e valida com `winget validate`. Não baixa o MSI: URL e SHA256 vêm da API
 # (`gh release view --json assets`, campo digest).
 #
@@ -21,18 +21,21 @@ $date = ([datetime]$release.publishedAt).ToString('yyyy-MM-dd')
 $dir = "winget/manifests/w/walterfr/JotMD/$Version"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $header = '# Created with scripts/winget-manifest.ps1'
+function Get-SchemaLine($type) { "# yaml-language-server: `$schema=https://aka.ms/winget-manifest.$type.1.28.0.schema.json" }
 
 @"
 $header
+$(Get-SchemaLine 'version')
 PackageIdentifier: $id
 PackageVersion: $Version
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 "@ | Set-Content -Encoding utf8NoBOM "$dir/$id.yaml"
 
 @"
 $header
+$(Get-SchemaLine 'installer')
 PackageIdentifier: $id
 PackageVersion: $Version
 InstallerType: wix
@@ -47,11 +50,12 @@ Installers:
   InstallerUrl: $($asset.url)
   InstallerSha256: $sha
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 "@ | Set-Content -Encoding utf8NoBOM "$dir/$id.installer.yaml"
 
 @"
 $header
+$(Get-SchemaLine 'defaultLocale')
 PackageIdentifier: $id
 PackageVersion: $Version
 PackageLocale: en-US
@@ -78,7 +82,7 @@ Tags:
 - writing
 ReleaseNotesUrl: https://github.com/walterfr/JotMD/releases/tag/v$Version
 ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 "@ | Set-Content -Encoding utf8NoBOM "$dir/$id.locale.en-US.yaml"
 
 winget validate --manifest $dir
